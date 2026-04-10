@@ -7,6 +7,9 @@ REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
 
 rsync -az --delete \
   --exclude '.git' \
+  --exclude '.sources' \
+  --exclude '.build' \
+  --exclude '.deps' \
   --exclude '2203.pdf' \
   --exclude '2290.pdf' \
   "${ROOT_DIR}/" \
