@@ -670,6 +670,37 @@ If I turn the above into concrete guidance:
 - **Best clean-slate redesign**
   - move to a LeanSig/generalized-XMSS style construction with an AO hash.
 
+### Decision Matrix
+
+The table below is meant as a decision aid, not a proof claim.
+
+Interpretation:
+
+- `MPC gain`: how much the change helps threshold MPC in practice.
+- `Security / proof impact`: how much new proof or security work the change likely creates.
+- `Compatibility impact`: how far the change moves away from current SHRINCS structure and wire format.
+- `Priority`: my recommendation for research sequencing.
+
+| Modification | MPC gain | Security / proof impact | Compatibility impact | Main upside | Main downside | Priority |
+| --- | --- | --- | --- | --- | --- | --- |
+| Move FORS grinding from secret `PRF_msg_ctr` to public countered `H_msg_fors` | High | Medium | Medium | Removes the worst online secret bottleneck in stateless threshold signing | Changes signature format / analysis and keeps large public search | Highest |
+| Keep current SHRINCS structure but lower stateless fallback budget | Medium | Medium | Low-Medium | Shrinks the emergency path without redesigning the whole scheme | Gives up "very large" stateless recovery capacity | High |
+| Revisit `w`, `S_wn`, `hsf`, `hsl` for threshold-oriented parameters | Medium-High | Medium | Medium | Directly attacks setup cost and public grinding pain | May worsen verifier cost or signature size | High |
+| Replace per-signature secret randomizer with joint randomness / commit-reveal | Medium-High | High | Medium | Can reduce online secret work almost to zero on the stateful path | Harder bias-resistance and proof story | Medium |
+| Remove FORS and accept a purely stateful design | Very High | Medium | High | Biggest simplification for threshold MPC | Loses same-key stateless recovery | High if recovery can be redesigned |
+| Remove FORS but still require stateless same-key fallback | Negative | High | Very High | Simpler conceptual core on paper | Forces a much larger hypertree because of one-time leaf collision risk | Do not pursue |
+| Replace FORS+C with PORS+FP | Low-Medium | Medium-High | Medium | Better signature size tradeoff in some regimes | More complex mapping and usually harsher grinding | Low-Medium |
+| Switch from SHA-256 / HMAC-SHA-256 to an AO hash family such as Poseidon2 | Very High | High | Very High | Best fit for arithmetic MPC and the clearest path to practical malicious MPC | Major redesign and weaker "conservative hash" story | High for clean-slate, low for compatibility-preserving |
+| Separate recovery from the main signing key / script path | High | Medium | High | Lets the main threshold key become strongly stateful and MPC-friendly | More wallet / script / policy complexity | High |
+| Add threshold verifiability hooks for precomputed shares / sessions | Medium | Medium | Low-Medium | Improves malicious robustness and reduces wasted sessions | More setup metadata and local state | High |
+| Replace the stateless layer with a LeanSig-like stateful construction | Very High | High | Very High | Most promising long-term architecture for threshold MPC | Effectively a SHRINCS-v2, not a tweak | High for long-term research |
+
+A compressed reading of the table is:
+
+- If you want the **best modification while preserving current SHRINCS ideas**, move the FORS counter into the public hash and reduce the fallback budget.
+- If you want the **best threshold-MPC design**, remove FORS from the main path and handle recovery separately.
+- If you want the **best clean-slate cryptographic fit for MPC**, move toward LeanSig-style stateful design plus an AO hash.
+
 ### Bottom Line On Removing FORS
 
 The implications of removing FORS depend entirely on what you keep in exchange.
