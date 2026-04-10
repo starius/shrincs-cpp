@@ -3,6 +3,8 @@
 #include <filesystem>
 #include <unistd.h>
 #include "shrincs.h"
+#include "mpc/protocol.h"
+#include "mpc/simulator.h"
 #include "mpc/stateful_setup.h"
 #include "mpc/state_store.h"
 
@@ -288,6 +290,63 @@ TEST(StateStoreTest, RejectsConcurrentOrOutOfOrderReservations) {
     std::filesystem::remove(path);
 }
 
+TEST(MPCProtocolTest, DealerlessSeedCommitmentDetectsTampering) {
+    MPC::DealerlessSeedShares shares{};
+    shares.seed_share.fill(0x11);
+    shares.prf_share.fill(0x22);
+    shares.pk_seed_share.fill(0x33);
+
+    auto commitment = MPC::commit_dealerless_seed_shares(shares);
+    EXPECT_NO_THROW(MPC::verify_dealerless_seed_commitment(shares, commitment));
+
+    shares.prf_share[0] ^= 0x01;
+    EXPECT_THROW(MPC::verify_dealerless_seed_commitment(shares, commitment), std::runtime_error);
+}
+
+TEST(MPCProtocolTest, DealerlessSeedCombinationIsXor) {
+    MPC::DealerlessSeedShares lhs{};
+    MPC::DealerlessSeedShares rhs{};
+
+    for (size_t i = 0; i < N; i++) {
+        lhs.seed_share[i] = static_cast<unsigned char>(i);
+        lhs.prf_share[i] = static_cast<unsigned char>(0x10 + i);
+        lhs.pk_seed_share[i] = static_cast<unsigned char>(0x20 + i);
+        rhs.seed_share[i] = static_cast<unsigned char>(0xFF - i);
+        rhs.prf_share[i] = static_cast<unsigned char>(0xEF - i);
+        rhs.pk_seed_share[i] = static_cast<unsigned char>(0xDF - i);
+    }
+
+    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    for (size_t i = 0; i < N; i++) {
+        EXPECT_EQ(combined.sk_seed[i], static_cast<unsigned char>(lhs.seed_share[i] ^ rhs.seed_share[i]));
+        EXPECT_EQ(combined.sk_prf[i], static_cast<unsigned char>(lhs.prf_share[i] ^ rhs.prf_share[i]));
+        EXPECT_EQ(combined.pk_seed[i], static_cast<unsigned char>(lhs.pk_seed_share[i] ^ rhs.pk_seed_share[i]));
+    }
+}
+
+TEST(MPCProtocolTest, SigningTranscriptHashIsDeterministicAndBound) {
+    MPC::SigningTranscript transcript{};
+    transcript.sid = "sid-42";
+    transcript.q = 7;
+    transcript.message = std::vector<unsigned char>(32, 0xAB);
+    transcript.r.fill(0xCD);
+    transcript.digest.fill(0xEF);
+    transcript.ctr = 1234;
+    transcript.msg_digits.fill(0x02);
+
+    auto h1 = MPC::signing_transcript_hash_hex(transcript);
+    auto h2 = MPC::signing_transcript_hash_hex(transcript);
+    EXPECT_EQ(h1, h2);
+
+    transcript.ctr += 1;
+    auto h3 = MPC::signing_transcript_hash_hex(transcript);
+    EXPECT_NE(h1, h3);
+
+    auto decoded = MPC::hex_to_bytes(h1);
+    EXPECT_EQ(decoded.size(), MPC::TRANSCRIPT_HASH_LEN);
+    EXPECT_EQ(MPC::bytes_to_hex(decoded.data(), decoded.size()), h1);
+}
+
 TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {
     PublicKey pk = PublicKey();
     SecretKey sk = SecretKey();
@@ -358,6 +417,31 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
     delete[] adrs;
     delete[] direct_signature;
     delete[] cached_signature;
+}
+
+TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
+    auto party0_log = unique_state_log_path("mpc-sim-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x44);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-1");
+    EXPECT_EQ(first.q, 1u);
+    EXPECT_TRUE(shrincs_verify(message, first.signature.data(), first.signature.size(), setup.public_artifacts.pk));
+    EXPECT_FALSE(first.transcript_hash.empty());
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store0.next_q(), 2u);
+    EXPECT_EQ(store1.next_q(), 2u);
+
+    auto second = MPC::simulate_local_stateful_sign(setup, message, "sid-2");
+    EXPECT_EQ(second.q, 2u);
+    EXPECT_TRUE(shrincs_verify(message, second.signature.data(), second.signature.size(), setup.public_artifacts.pk));
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
 }
 
 TEST(SHRINCSTest, StatefulSignVerify) {
