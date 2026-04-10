@@ -1,5 +1,705 @@
 # Threshold / MPC Research Notes For SHRINCS
 
+## Reader Introduction
+
+This section is meant to make the rest of the document readable to someone who is new to hash-based signatures, or who knows the general area but does not already have the SHRINCS design in their head.
+
+The progression is:
+
+1. ordinary one-time hash-based signatures;
+2. Winternitz chains;
+3. compressed WOTS with grinding;
+4. Merkle trees, XMSS, and hypertrees;
+5. FORS and the stateless layer;
+6. the exact primitives SHRINCS uses;
+7. the threshold / MPC terms used later in the document.
+
+The goal here is not formal proof completeness. The goal is to build the right mental model.
+
+### 1. Why Hash-Based Signatures Look So Different From Schnorr
+
+Schnorr signatures are algebraic.
+
+That has two major consequences:
+
+- their syntax is compact;
+- they admit elegant threshold constructions such as MuSig2 and FROST because the signing equations are linear enough to split across parties.
+
+Hash-based signatures are almost the opposite:
+
+- security comes from one-wayness, preimage resistance, and related properties of hash functions;
+- there is little or no useful algebraic structure;
+- signatures are built from many individual hash evaluations arranged into chains and trees.
+
+This makes them attractive for post-quantum security, but awkward for threshold signing.
+
+The rest of this introduction explains those chains and trees.
+
+### 2. Lamport Signatures: The First Mental Model
+
+The simplest hash-based signature is Lamport OTS.
+
+Very roughly:
+
+- to sign a 256-bit message digest, the signer prepares many secret random values;
+- the public key is just the hashes of those values;
+- to sign a bit `0` or `1`, the signer reveals the corresponding secret value;
+- the verifier hashes the revealed values and checks that they match the public key.
+
+The idea is simple:
+
+- verification is easy because hashing forward is easy;
+- forgery is hard because it would require finding a hidden preimage that was never revealed.
+
+Lamport signatures are conceptually important because they show the core pattern:
+
+- keep secret **preimages**;
+- publish their hashed images;
+- reveal carefully chosen preimages to sign.
+
+But Lamport signatures are huge. That is why Winternitz signatures were invented.
+
+### 3. Winternitz Signatures: From Many Independent Secrets To Hash Chains
+
+Instead of having a completely separate secret for every single message bit choice, WOTS uses **hash chains**.
+
+A hash chain is:
+
+- start from a secret value `x`;
+- hash it once to get `H(x)`;
+- hash again to get `H(H(x))`;
+- keep going until you reach the final chain endpoint.
+
+If the chain length is `w`, then each chain can represent a digit in base `w`.
+
+The basic rule is:
+
+- the signer reveals a chain value at position `a`;
+- the verifier hashes it forward the remaining `w - 1 - a` times to recover the endpoint.
+
+So one chain signs one base-`w` digit.
+
+A whole message digest is first encoded into many base-`w` digits:
+
+- if `w = 256`, a byte is already one digit;
+- if `w = 4`, each byte becomes four 2-bit digits;
+- larger `w` means fewer chains but longer chains;
+- smaller `w` means more chains but shorter chains.
+
+This tradeoff shows up everywhere later in the document.
+
+Useful terminology:
+
+- **chain start**: the secret initial preimage of a chain;
+- **chain position**: how many hash steps have been applied;
+- **chain endpoint**: the final public value after `w - 1` steps;
+- **digit**: the message-dependent position chosen on a chain.
+
+### 4. Why WOTS Needs A Checksum
+
+There is a subtle problem with naive Winternitz signatures.
+
+If an attacker sees a signature value at chain position `a`, the attacker can always hash it **forward** to positions `a + 1`, `a + 2`, and so on.
+
+So if a valid signature on one message corresponds to digit vector:
+
+- `a = (a_0, ..., a_{l-1})`,
+
+then an attacker can derive valid chain values for any larger vector:
+
+- `b = (b_0, ..., b_{l-1})` with `b_i >= a_i` for all `i`.
+
+To stop this, classic WOTS adds a **checksum**:
+
+- the checksum depends on how much "unused room" is left in the message digits;
+- so if you try to increase some message digits, some checksum digits must decrease;
+- that forces the attacker to go **backwards** on at least one chain;
+- going backwards means inverting the hash, which should be hard.
+
+This is the core security intuition of Winternitz signatures:
+
+- forward extension is easy;
+- but the encoding plus checksum ensures a forgery needs at least one backward step.
+
+That intuition is very important later when we analyze bad threshold ideas.
+
+### 5. WOTS+, WOTS-TW, And Tweakable Hashing
+
+In modern schemes, the raw hash function is not used identically everywhere.
+
+Instead, one uses a **tweakable hash**:
+
+- same underlying hash function;
+- but each call is tagged with context such as:
+  - which tree;
+  - which leaf;
+  - which chain;
+  - which hash step;
+  - which purpose.
+
+In Bitcoin language this is close to "tagged hashing".
+
+In SPHINCS-like language it is often written as:
+
+- `Th(P, T, m)`,
+
+where:
+
+- `P` is a public parameter or public seed;
+- `T` is a tweak / address / domain separator;
+- `m` is the input being hashed.
+
+This matters because otherwise two different places in the scheme could accidentally reuse the same hash domain.
+
+In SHRINCS the tweak is represented by the address structure `ADRS`.
+
+### 6. PRFs And Seed-Based Key Generation
+
+A real hash-based scheme does not want to store every chain start explicitly.
+
+Instead, it stores a small seed and derives per-chain secrets pseudorandomly.
+
+So instead of:
+
+- storing every chain start `x_j`,
+
+the signer stores:
+
+- `SK.seed`,
+
+and computes each chain start as something like:
+
+- `PRF(SK.seed, chain_identifier)`.
+
+This is why modern hash-based signatures are built from:
+
+- a hash function;
+- a tweakable hash;
+- one or more pseudorandom functions.
+
+In SHRINCS, there are two different secret seeds with different jobs:
+
+- `SK.seed`: used to derive chain starts and FORS leaf secrets;
+- `SK.prf`: used to derive the randomizer `R` used in message hashing.
+
+That distinction becomes very important for threshold signing.
+
+### 7. What SHRINCS Actually Uses As Hashes And PRFs
+
+Current SHRINCS is conservative in this sense:
+
+- the internal hash is SHA-256, truncated to `n` bytes;
+- the tweakable hash is built from SHA-256 plus `PK.seed` and `ADRS`;
+- the secret randomizer generation uses HMAC-SHA-256.
+
+More concretely:
+
+- `Tw(PK.seed, ADRS, m) = SHA-256(PK.seed* || ADRS || m)[0:n]`
+- `PRF(PK.seed, ADRS, SK.seed) = Tw(PK.seed, ADRS, SK.seed)`
+- `PRF_msg(SK.prf, PK.seed, opt_rand, m) = HMAC-SHA-256(...)`
+
+where `PK.seed*` means the spec's SHA-256 block-precomputation trick using `PK.seed`.
+
+The important practical message is:
+
+- current SHRINCS is **SHA-256 / HMAC-SHA-256 based**;
+- it is not designed around arithmetic-circuit-friendly primitives such as Poseidon2.
+
+That is why thresholdizing it is much harder than thresholdizing an AO-hash-based construction.
+
+### 8. WOTS+C: Compressed Winternitz With Constant-Sum Encoding
+
+Classic WOTS carries explicit checksum material in the signature.
+
+WOTS+C removes that explicit checksum and replaces it with a **grinding condition**.
+
+The idea is:
+
+- instead of signing an arbitrary message digest;
+- keep changing the digest input until the resulting digit vector already has the desired total sum.
+
+So rather than saying:
+
+- "here is the message encoding plus its checksum",
+
+WOTS+C says:
+
+- "I searched until the message encoding landed in the subset of valid constant-sum encodings."
+
+That lets the verifier:
+
+- reconstruct the digits;
+- check the fixed target sum `S_wn`;
+- avoid receiving checksum digits explicitly.
+
+This is a compression trick.
+
+#### The main parameters in WOTS+C
+
+- `w`: Winternitz base / chain length parameter
+- `l`: number of chains
+- `S_wn`: target sum of the base-`w` digits
+- `R`: per-signature randomizer
+- `ctr`: grinding counter
+
+For a candidate digest:
+
+- convert it to base-`w`;
+- obtain digits `d_0, ..., d_{l-1}`;
+- accept only if:
+  - `sum_i d_i = S_wn`.
+
+If not, keep searching.
+
+#### Why `S_wn` matters
+
+If `S_wn` is close to the average digit sum:
+
+- signing / grinding is easier;
+- verification is more expensive.
+
+If `S_wn` is pushed upward:
+
+- grinding becomes harder;
+- verification becomes cheaper because fewer forward hashes remain.
+
+This is one of the central parameter tradeoffs in SHRINCS.
+
+### 9. Grinding
+
+Grinding means:
+
+- repeatedly trying different randomness or counters;
+- until a hash output satisfies some special condition.
+
+In this document, grinding appears in two places:
+
+- WOTS+C;
+- FORS+C.
+
+Grinding is not merely a performance nuisance. It changes the threshold story because one must ask:
+
+- is the search using only public data?
+- or is each search step using a secret-key PRF?
+
+That distinction decides whether threshold signing is plausible or hopeless.
+
+### 10. WOTS+C In SHRINCS: Two-Phase Hashing
+
+SHRINCS uses a particularly important WOTS+C structure.
+
+For ordinary user messages, stateful WOTS+C signing goes in two phases:
+
+1. Compute a randomized digest:
+   - `digest = H_msg(ADRS, R, PK.seed, PK.root, m)`
+2. Grind publicly on that digest:
+   - `grind_out = H_grind(ADRS, PK.seed, digest, ctr)`
+   - convert `grind_out` to base-`w`
+   - accept if the target-sum condition holds
+
+This is a crucial design fact.
+
+Once `R` is known:
+
+- `digest` is public;
+- the `ctr` search is public;
+- the resulting WOTS chain positions are public.
+
+This is exactly why the stateful SHRINCS path looks much more threshold-friendly than the stateless one.
+
+### 11. Internal Signatures Versus External Signatures
+
+Not every WOTS signature in a tree-based scheme signs a user transaction message.
+
+Some signatures sign:
+
+- a Merkle tree root;
+- a FORS public key;
+- or another already-hashed internal object.
+
+This matters because:
+
+- when the message is already a fixed internal hash, there is no need to hash the user message again in the same way;
+- in SHRINCS, internal XMSS signatures can skip the first message-hash phase and work directly from the internal root value.
+
+Later in the note, when "internal signature" appears, it refers to this kind of tree-internal signing step.
+
+### 12. Merkle Trees: Turning One-Time Signatures Into Many-Time Signatures
+
+A one-time signature can only be used once.
+
+To sign many times, one places many one-time public keys as leaves in a Merkle tree:
+
+- each leaf is a one-time public key or a hash/compression of it;
+- each internal node is the hash of its two children;
+- the root becomes the global public key.
+
+To sign:
+
+- choose one unused leaf;
+- produce the one-time signature for that leaf;
+- include the authentication path from the leaf to the root.
+
+To verify:
+
+- reconstruct the one-time public key from the signature;
+- hash upward using the authentication path;
+- check that the result equals the public root.
+
+Useful terms:
+
+- **leaf**: one one-time public key
+- **authentication path**: siblings needed to recompute the root
+- **root**: the overall public key
+- **state**: the signer must know which leaves are already used
+
+### 13. XMSS: The Standard Stateful Merkle-Signature Pattern
+
+XMSS is the canonical stateful tree-based hash signature.
+
+It combines:
+
+- WOTS at the leaves;
+- a Merkle tree above them.
+
+It is stateful because:
+
+- each WOTS leaf must be used at most once;
+- reusing a leaf can break security.
+
+So XMSS gives compact signatures, but at the cost of persistent state management.
+
+That tradeoff is central:
+
+- stateful schemes are operationally awkward;
+- but they are much friendlier to threshold precomputation than stateless SPHINCS-like schemes.
+
+### 14. Hypertrees: XMSS_MT And SPHINCS-Style Scaling
+
+One Merkle tree can support only as many signatures as it has leaves.
+
+To scale further, schemes use a **hypertree**:
+
+- a tree of trees;
+- lower-level roots are signed by higher-level leaves;
+- this lets the system support a much larger total number of signatures without one enormous monolithic tree.
+
+XMSS_MT is stateful hypertree XMSS.
+
+SPHINCS+ uses a hypertree too, but combines it with a few-time signature at the bottom so that leaf reuse becomes statistically acceptable rather than strictly forbidden.
+
+### 15. FORS: A Few-Time Signature
+
+FORS is not one-time and not many-time.
+
+It is a **few-time signature**.
+
+The idea is:
+
+- instead of one WOTS chain block, use several small trees;
+- hash the message to choose one leaf in each small tree;
+- reveal those leaf secrets and their auth paths;
+- compress the roots into one FORS public key.
+
+Security degrades gradually with repeated use because:
+
+- each signature reveals more secret leaves;
+- after enough signatures on the same FORS instance, the adversary accumulates too much information.
+
+So FORS is safe only if:
+
+- the same FORS instance is not reused too often.
+
+### 16. Why SPHINCS Uses FORS
+
+FORS is what makes a stateless SPHINCS-like design possible.
+
+If the bottom leaf used a strict one-time signature directly, then:
+
+- reusing the same bottom leaf would be catastrophic;
+- a stateless signer selecting leaves pseudorandomly would eventually collide;
+- collisions would force a much larger tree if one wanted negligible probability of reuse.
+
+FORS relaxes this:
+
+- some leaf reuse is tolerated;
+- the hypertree only has to ensure that the same FORS instance is not reused too often.
+
+This is why removing FORS is not a local tweak. It changes the whole stateless design story.
+
+### 17. FORS+C In SHRINCS
+
+SHRINCS uses FORS+C, which is a compressed variant of FORS.
+
+The idea is similar in spirit to WOTS+C:
+
+- grind until one designated FORS tree is forced into a fixed trivial opening;
+- then omit that tree's contribution from the signature.
+
+In the SHRINCS spec:
+
+- the last FORS index is forced to zero;
+- the signer omits the corresponding secret leaf and authentication path;
+- the signature becomes shorter.
+
+But there is a critical implementation detail:
+
+- in current SHRINCS, stateless grinding is done by iterating `PRF_msg_ctr(SK.prf, ..., ctr, m)` to produce new `R` values;
+- then `H_msg_fors(...)` is evaluated on that `R`.
+
+So unlike stateful WOTS+C:
+
+- the FORS+C grinding loop is not public;
+- every trial consumes a secret-key PRF evaluation.
+
+That is the main reason the stateless threshold path is hard.
+
+### 18. The Trees Inside SHRINCS: UXMSS And XMSS
+
+SHRINCS is hybrid. It has two different tree systems.
+
+#### Stateful side: UXMSS
+
+The stateful side uses an **unbalanced XMSS** tree, called UXMSS.
+
+The tree is intentionally skewed so that:
+
+- the first few signatures are very small;
+- signature size grows roughly with the signature counter `q`.
+
+This is tailored to the "most wallets sign rarely" intuition.
+
+So:
+
+- early stateful signatures are very compact;
+- the signer must track the current `q`;
+- if state is lost, this path cannot be safely continued.
+
+#### Stateless side: balanced XMSS hypertree
+
+The stateless side uses:
+
+- a FORS+C layer at the bottom;
+- then a balanced `d`-layer XMSS hypertree above it.
+
+This gives:
+
+- no state requirement for the signer;
+- but larger signatures and more hashing.
+
+### 19. The SHRINCS Key Material
+
+SHRINCS key generation conceptually creates:
+
+- `SK.seed`: seed for deriving secret chain/leaf values;
+- `SK.prf`: seed for deriving per-signature randomness `R`;
+- `PK.seed`: public seed used in tweakable hashing and derivations;
+- `PK.sf`: root of the stateful UXMSS side;
+- `PK.sl`: root of the stateless hypertree side;
+- `PK.root`: one final root combining both sides.
+
+So one SHRINCS public key commits to:
+
+- the stateful tree;
+- the stateless tree;
+- and the possibility of using either path.
+
+This is the defining idea of SHRINCS.
+
+### 20. Stateful And Stateless Signing In SHRINCS
+
+There are two signing modes.
+
+#### Stateful mode
+
+- use the next unused UXMSS leaf `q`;
+- create a WOTS+C signature on the user message;
+- include the UXMSS authentication path;
+- prepend `PK.sl` so the verifier can recompute the global root.
+
+This is the compact normal mode.
+
+#### Stateless mode
+
+- use FORS+C to sign the user message digest;
+- use the XMSS hypertree to authenticate upward;
+- prepend `PK.sf` so the verifier can recompute the global root.
+
+This is the fallback mode.
+
+The idea is:
+
+- as long as state exists, signatures stay small;
+- if state is lost, funds remain spendable with larger stateless signatures.
+
+### 21. What The Address Structure `ADRS` Really Does
+
+In SHRINCS, almost every hash call carries an address.
+
+`ADRS` includes fields such as:
+
+- layer;
+- tree address;
+- type;
+- keypair index;
+- chain index;
+- hash step;
+- tree height;
+- tree index.
+
+So when later sections mention:
+
+- "same chain but different address",
+- "keypair index",
+- "tree height",
+- "domain separation",
+
+they are all referring to how `ADRS` tells the hash function exactly where in the global structure the call lives.
+
+This is not just implementation detail. It is part of the security boundary.
+
+### 22. The Parameters You Keep Seeing
+
+The most important SHRINCS parameters appearing later are:
+
+- `n`: hash output length in bytes
+- `w`: Winternitz base
+- `l`: number of WOTS chains
+- `S_wn`: WOTS+C target sum
+- `hsf`: height / size parameter of the stateful UXMSS side
+- `hsl`: total height of the stateless hypertree
+- `d`: number of XMSS layers in the stateless hypertree
+- `h'`: per-layer XMSS height, typically `hsl / d`
+- `a`: FORS tree height
+- `k`: number of FORS trees
+- `R_SIZE`: size of the randomizer `R`
+
+Intuition:
+
+- `w`, `l`, and `S_wn` control WOTS behavior;
+- `a` and `k` control FORS behavior;
+- `hsf`, `hsl`, and `d` control how many signatures the stateful and stateless paths support and how large those proofs are.
+
+### 23. Threshold / MPC Terms Used Later
+
+The rest of the note discusses threshold signing and MPC, so here is the vocabulary.
+
+#### Secret sharing
+
+A secret can be split into shares:
+
+- no single participant sees the whole secret;
+- enough participants together can reconstruct or jointly use it.
+
+Examples:
+
+- XOR sharing for `n-of-n`;
+- Shamir sharing for `t-of-n`.
+
+#### Threshold signing
+
+A threshold signature scheme lets:
+
+- any authorized subset of participants;
+- jointly produce one valid signature under one public key;
+- without reconstructing the whole secret key in one place.
+
+#### MPC
+
+MPC means:
+
+- the parties jointly evaluate a function on secret inputs;
+- while revealing only what the protocol is supposed to reveal.
+
+For this document, the function is usually:
+
+- key generation;
+- PRF evaluation;
+- hash-chain evaluation;
+- or full signing.
+
+#### Offline / online split
+
+Many MPC systems split work into:
+
+- an **offline** phase:
+  - preprocessing independent of the message;
+- an **online** phase:
+  - the message-dependent signing interaction.
+
+This split matters enormously for hash-based signatures because:
+
+- a lot of chain work can be precomputed;
+- some grinding or message hashing cannot.
+
+#### Malicious security
+
+Malicious security means:
+
+- participants may deviate arbitrarily from the protocol;
+- the protocol should still preserve its security goals.
+
+This is stronger than semi-honest security.
+
+#### Honest majority vs dishonest majority
+
+- **honest majority** means more than half, or at least a protocol-specific fraction, are honest;
+- **dishonest majority** means security should still hold even if a majority colludes.
+
+Dishonest-majority MPC is typically more expensive.
+
+#### Abort
+
+Many malicious-secure MPC protocols are secure **with abort**:
+
+- a malicious party cannot forge or learn the secret;
+- but it may still stop the signing session from completing.
+
+That is often acceptable for a first threshold design.
+
+#### Dealer and CRV
+
+Some threshold hash-based proposals assume:
+
+- a trusted dealer creates the secrets and splits them;
+- a public correction structure or common reference value (`CRV`) helps reconstruct correct signatures from the shares.
+
+This can avoid general MPC, but introduces setup trust and often large storage.
+
+### 24. The Main Threshold Lesson To Keep In Mind
+
+When you thresholdize a Schnorr-like signature, the hard part is usually:
+
+- handling algebra carefully.
+
+When you thresholdize a hash-based signature, the hard part is usually:
+
+- deciding which computations remain secret;
+- deciding which parts can be precomputed;
+- making sure each participant is authorizing one exact message rather than a family of possible messages;
+- managing state so that one-time material is never reused.
+
+That is why this document spends so much time on:
+
+- WOTS chain structure;
+- grinding;
+- FORS;
+- stateful versus stateless modes;
+- and the exact location of the PRF calls.
+
+### 25. A Reading Hint For The Rest Of This Document
+
+The easiest way to read the rest of the document is:
+
+- think of WOTS as a vector of hash chains;
+- think of XMSS as a Merkle tree authenticating many WOTS keys;
+- think of FORS as the extra gadget that makes stateless SPHINCS-like signing possible;
+- think of SHRINCS as "stateful UXMSS for normal use, stateless FORS+XMSS for recovery";
+- and think of threshold research as asking:
+  - which of these parts can be shared,
+  - which must be computed jointly,
+  - and which design choices make that feasible.
+
 ## Executive Summary
 
 My current view is:
