@@ -174,18 +174,41 @@ Follow-up:
 - when the real MPC backend arrives, implement it behind the same interface
   before widening the boundary for any new features.
 
+### 11. Bind simulator state to an explicit key identifier
+
+Decision:
+
+- derive a `key_id` from `(PK.seed, PK.root)` and bind it into:
+  - persisted simulator setup,
+  - per-party state logs,
+  - inspection output.
+
+Reason:
+
+- this prevents accidentally reusing a state log across different simulated
+  public keys;
+- it makes saved setups auditable without reconstructing context mentally.
+
+Follow-up:
+
+- if the public-key encoding changes later, keep the `key_id` derivation stable
+  or version it explicitly.
+
 ## Next Implementation Steps
 
-1. Add a `replay` or `inspect` command to the local simulator CLI so a saved
-   setup directory can be audited without signing.
-2. Add explicit key identifiers to the state log and persisted setup directory.
-3. Start the minimal MPC backend behind `secure_kernels`, beginning with:
+1. Start the minimal MPC backend behind `secure_kernels`, beginning with:
    - dealerless seed generation,
    - online `secure_prf_msg`,
    - offline chain-batch generation.
-4. Add malicious-fault tests for wrong chain-value shares and stale transcript
+2. Add malicious-fault tests for stale transcript hashes and log mismatch cases
+   across parties.
+3. Add a stronger `replay` mode to the CLI that checks a saved signature against
+   the logged session metadata, not just the public key.
+4. Add dependency/bootstrap scripts for the first real backend attempt
+   (`libOTe`, PQ base OT, and any transport support).
+5. Add malicious-fault tests for wrong chain-value shares and stale transcript
    hashes.
-5. Decide whether the first real backend attempt should target only
+6. Decide whether the first real backend attempt should target only
    `secure_prf_msg` or both `secure_prf_msg` and offline chain-cache generation
    in the same branch.
 
