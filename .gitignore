@@ -3,3 +3,6 @@ bin/
 obj/
 libshrincs.a
 parse/
+.sources/
+.build/
+.deps/
