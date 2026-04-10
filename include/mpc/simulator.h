@@ -20,6 +20,7 @@ namespace MPC
 
     struct LocalSimulatorSetup
     {
+        std::string key_id;
         LocalSimulatorPartyState party0;
         LocalSimulatorPartyState party1;
         StatefulSetupArtifacts public_artifacts;

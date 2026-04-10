@@ -29,17 +29,20 @@ namespace MPC
         public:
             explicit StatefulSigningStore(const std::string& log_path);
 
+            void initialize_key(const std::string& key_id);
             void reserve(const std::string& sid, uint32_t q, const std::string& message_hash);
             void bind_transcript(const std::string& sid, const std::string& transcript_hash);
             void consume(const std::string& sid);
             void burn(const std::string& sid);
 
+            const std::optional<std::string>& key_id() const;
             uint32_t next_q() const;
             std::optional<SessionRecord> active_session() const;
             const std::vector<SessionRecord>& sessions() const;
 
         private:
             std::string log_path_;
+            std::optional<std::string> key_id_;
             std::vector<SessionRecord> sessions_;
 
             void load();

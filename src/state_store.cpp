@@ -67,6 +67,26 @@ namespace MPC
         load();
     }
 
+    void StatefulSigningStore::initialize_key(const std::string& key_id)
+    {
+        if (key_id.empty())
+        {
+            throw std::runtime_error("Key id must not be empty");
+        }
+
+        if (key_id_.has_value())
+        {
+            if (*key_id_ != key_id)
+            {
+                throw std::runtime_error("State log key id mismatch");
+            }
+            return;
+        }
+
+        append_line("key " + key_id);
+        key_id_ = key_id;
+    }
+
     void StatefulSigningStore::reserve(const std::string& sid, uint32_t q, const std::string& message_hash)
     {
         if (sid.empty())
@@ -134,6 +154,11 @@ namespace MPC
         session.status = SessionStatus::BURNED;
     }
 
+    const std::optional<std::string>& StatefulSigningStore::key_id() const
+    {
+        return key_id_;
+    }
+
     uint32_t StatefulSigningStore::next_q() const
     {
         uint32_t max_q = 0;
@@ -169,6 +194,7 @@ namespace MPC
     void StatefulSigningStore::load()
     {
         sessions_.clear();
+        key_id_ = std::nullopt;
 
         if (!std::filesystem::exists(log_path_))
         {
@@ -192,6 +218,26 @@ namespace MPC
             std::istringstream parser(line);
             std::string op;
             parser >> op;
+            if (op == "key")
+            {
+                std::string key_id;
+                parser >> key_id;
+                if (key_id.empty() || parser.fail())
+                {
+                    throw std::runtime_error("Malformed key line in state log");
+                }
+                if (key_id_.has_value())
+                {
+                    throw std::runtime_error("State log repeats key metadata");
+                }
+                if (!sessions_.empty())
+                {
+                    throw std::runtime_error("State log key metadata must appear before sessions");
+                }
+
+                key_id_ = key_id;
+                continue;
+            }
             if (op == "reserved")
             {
                 SessionRecord record;

@@ -9,6 +9,7 @@ namespace MPC
 {
     void save_local_simulator_setup(const std::string& directory, const LocalSimulatorSetup& setup);
     LocalSimulatorSetup load_local_simulator_setup(const std::string& directory);
+    std::string local_simulator_inspect(const std::string& directory);
 }
 
 #endif

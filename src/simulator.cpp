@@ -65,6 +65,7 @@ namespace MPC
 
         auto combined = combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
         setup.public_artifacts = derive_stateful_setup_artifacts(combined.sk_seed.data(), combined.pk_seed.data());
+        setup.key_id = public_key_id_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.root.data());
         kernels.split_stateful_chain_cache(
             setup.public_artifacts.stateful_chain_cache,
             setup.party0.stateful_chain_cache_share,
@@ -87,6 +88,8 @@ namespace MPC
 
         StatefulSigningStore store0(setup.party0.state_log_path);
         StatefulSigningStore store1(setup.party1.state_log_path);
+        store0.initialize_key(setup.key_id);
+        store1.initialize_key(setup.key_id);
 
         if (store0.active_session().has_value() || store1.active_session().has_value())
         {

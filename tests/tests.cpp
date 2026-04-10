@@ -254,6 +254,27 @@ TEST(StateStoreTest, ReserveConsumeAndReload) {
     std::filesystem::remove(path);
 }
 
+TEST(StateStoreTest, KeyIdMustMatch) {
+    auto path = unique_state_log_path("state-store-key");
+
+    {
+        MPC::StatefulSigningStore store(path);
+        store.initialize_key("key-1");
+        EXPECT_EQ(store.key_id(), std::optional<std::string>("key-1"));
+        EXPECT_NO_THROW(store.initialize_key("key-1"));
+        EXPECT_THROW(store.initialize_key("key-2"), std::runtime_error);
+    }
+
+    {
+        MPC::StatefulSigningStore reloaded(path);
+        EXPECT_EQ(reloaded.key_id(), std::optional<std::string>("key-1"));
+        EXPECT_NO_THROW(reloaded.initialize_key("key-1"));
+        EXPECT_THROW(reloaded.initialize_key("key-2"), std::runtime_error);
+    }
+
+    std::filesystem::remove(path);
+}
+
 TEST(StateStoreTest, BurnedSessionConsumesQ) {
     auto path = unique_state_log_path("state-store-burn");
 
@@ -371,6 +392,21 @@ TEST(MPCProtocolTest, SigningTranscriptHashIsDeterministicAndBound) {
     auto decoded = MPC::hex_to_bytes(h1);
     EXPECT_EQ(decoded.size(), MPC::TRANSCRIPT_HASH_LEN);
     EXPECT_EQ(MPC::bytes_to_hex(decoded.data(), decoded.size()), h1);
+}
+
+TEST(MPCProtocolTest, PublicKeyIdBindsSeedAndRoot) {
+    std::array<unsigned char, N> pk_seed{};
+    std::array<unsigned char, N> pk_root{};
+    pk_seed.fill(0x11);
+    pk_root.fill(0x22);
+
+    auto id1 = MPC::public_key_id_hex(pk_seed.data(), pk_root.data());
+    auto id2 = MPC::public_key_id_hex(pk_seed.data(), pk_root.data());
+    EXPECT_EQ(id1, id2);
+
+    pk_root[0] ^= 0x01;
+    auto id3 = MPC::public_key_id_hex(pk_seed.data(), pk_root.data());
+    EXPECT_NE(id1, id3);
 }
 
 TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
@@ -533,6 +569,8 @@ TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
 
     MPC::StatefulSigningStore store0(party0_log);
     MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store0.key_id(), std::optional<std::string>(setup.key_id));
+    EXPECT_EQ(store1.key_id(), std::optional<std::string>(setup.key_id));
     EXPECT_EQ(store0.next_q(), 2u);
     EXPECT_EQ(store1.next_q(), 2u);
     ASSERT_EQ(store0.sessions().size(), 1u);
@@ -550,6 +588,72 @@ TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
     std::filesystem::remove(party1_log);
 }
 
+TEST(MPCSimulatorTest, WrongShareBurnsQ) {
+    auto party0_log = unique_state_log_path("mpc-sim-burn-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-burn-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x77);
+
+    auto combined = MPC::combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
+    std::array<unsigned char, N> opt_rand;
+    memcpy(opt_rand.data(), setup.public_artifacts.pk.seed.data(), N);
+
+    unsigned char r[R_LEN];
+    prf_msg(
+        combined.sk_prf.data(),
+        setup.public_artifacts.pk.seed.data(),
+        opt_rand.data(),
+        message.data(),
+        message.size(),
+        false,
+        0,
+        R_LEN,
+        r);
+
+    std::array<unsigned char, 32> adrs{};
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, setup.public_artifacts.pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+    setLayerAddress(adrs.data(), 0);
+    setTreeAddress(adrs.data(), 0, 0);
+
+    unsigned char digest[N];
+    unsigned char msg_digits[L];
+    uint32_t ctr;
+    WOTS_C::wots_prepare_signature_inputs(
+        message.data(),
+        message.size(),
+        r,
+        setup.public_artifacts.pk.seed.data(),
+        setup.public_artifacts.pk.root.data(),
+        adrs.data(),
+        1,
+        true,
+        false,
+        digest,
+        &ctr,
+        msg_digits);
+
+    size_t bad_offset = MPC::stateful_chain_cache_offset(1, 0, msg_digits[0]);
+    setup.party0.stateful_chain_cache_share[bad_offset] ^= 0x01;
+    EXPECT_THROW(MPC::simulate_local_stateful_sign(setup, message, "sid-bad"), std::runtime_error);
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    ASSERT_EQ(store0.sessions().size(), 1u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    EXPECT_EQ(store0.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_EQ(store0.next_q(), 2u);
+    EXPECT_EQ(store1.next_q(), 2u);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
 TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     auto workdir = std::filesystem::temp_directory_path() /
         ("mpc-sim-" + std::to_string(::getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
@@ -560,6 +664,7 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     MPC::save_local_simulator_setup(workdir.string(), setup);
     auto loaded = MPC::load_local_simulator_setup(workdir.string());
 
+    EXPECT_EQ(loaded.key_id, setup.key_id);
     EXPECT_EQ(loaded.party0.state_log_path, party0_log);
     EXPECT_EQ(loaded.party1.state_log_path, party1_log);
     EXPECT_EQ(loaded.party0.stateful_chain_cache_share, setup.party0.stateful_chain_cache_share);
@@ -569,6 +674,10 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     EXPECT_EQ(loaded.public_artifacts.sl, setup.public_artifacts.sl);
     EXPECT_EQ(loaded.public_artifacts.sf, setup.public_artifacts.sf);
     EXPECT_EQ(loaded.public_artifacts.stateful_chain_commitments, setup.public_artifacts.stateful_chain_commitments);
+
+    auto inspect = MPC::local_simulator_inspect(workdir.string());
+    EXPECT_NE(inspect.find("key_id=" + setup.key_id), std::string::npos);
+    EXPECT_NE(inspect.find("next_q_party0=1"), std::string::npos);
 
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x55);
     auto result = MPC::simulate_local_stateful_sign(loaded, message, "sid-load-1");

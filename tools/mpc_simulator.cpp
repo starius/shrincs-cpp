@@ -11,7 +11,9 @@ namespace
     {
         std::cerr << "Usage:\n";
         std::cerr << "  mpc_simulator setup <directory>\n";
+        std::cerr << "  mpc_simulator inspect <directory>\n";
         std::cerr << "  mpc_simulator sign <directory> <sid> <message-hex>\n";
+        std::cerr << "  mpc_simulator verify <directory> <message-hex> <signature-hex>\n";
     }
 }
 
@@ -42,8 +44,21 @@ int main(int argc, char** argv)
             MPC::save_local_simulator_setup(directory, setup);
 
             std::cout << "directory=" << directory << "\n";
+            std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "pk_seed=" << MPC::bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
             std::cout << "pk_root=" << MPC::bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";
+            return 0;
+        }
+
+        if (command == "inspect")
+        {
+            if (argc != 3)
+            {
+                print_usage();
+                return 1;
+            }
+
+            std::cout << MPC::local_simulator_inspect(directory);
             return 0;
         }
 
@@ -65,6 +80,24 @@ int main(int argc, char** argv)
             std::cout << "transcript_hash=" << result.transcript_hash << "\n";
             std::cout << "signature=" << MPC::bytes_to_hex(result.signature.data(), result.signature.size()) << "\n";
             return 0;
+        }
+
+        if (command == "verify")
+        {
+            if (argc != 5)
+            {
+                print_usage();
+                return 1;
+            }
+
+            auto message = MPC::hex_to_bytes(argv[3]);
+            auto signature = MPC::hex_to_bytes(argv[4]);
+            auto setup = MPC::load_local_simulator_setup(directory);
+            bool is_valid = SHRINCS::shrincs_verify(message, signature.data(), signature.size(), setup.public_artifacts.pk);
+
+            std::cout << "key_id=" << setup.key_id << "\n";
+            std::cout << "valid=" << (is_valid ? "true" : "false") << "\n";
+            return is_valid ? 0 : 2;
         }
 
         print_usage();

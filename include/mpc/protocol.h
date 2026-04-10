@@ -51,6 +51,7 @@ namespace MPC
     std::array<unsigned char, TRANSCRIPT_HASH_LEN> sha3_256_digest(const unsigned char* data, size_t len);
     std::string bytes_to_hex(const unsigned char* data, size_t len);
     std::vector<unsigned char> hex_to_bytes(const std::string& hex);
+    std::string public_key_id_hex(const unsigned char* pk_seed, const unsigned char* pk_root);
     std::string hash_message_hex(const std::vector<unsigned char>& message);
     std::string signing_transcript_hash_hex(const SigningTranscript& transcript);
 }

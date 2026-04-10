@@ -3,7 +3,10 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
+
+#include "mpc/state_store.h"
 
 namespace MPC
 {
@@ -139,6 +142,11 @@ namespace MPC
         write_exact_file(dir / "public.bin", public_data.data(), public_data.size());
         touch_empty_file(dir / "party0.log");
         touch_empty_file(dir / "party1.log");
+
+        StatefulSigningStore store0((dir / "party0.log").string());
+        StatefulSigningStore store1((dir / "party1.log").string());
+        store0.initialize_key(setup.key_id);
+        store1.initialize_key(setup.key_id);
     }
 
     LocalSimulatorSetup load_local_simulator_setup(const std::string& directory)
@@ -186,7 +194,40 @@ namespace MPC
         memcpy(setup.public_artifacts.stateful_auth_cache.data(), public_data.data() + offset, STATEFUL_AUTH_CACHE_SIZE);
         offset += STATEFUL_AUTH_CACHE_SIZE;
         memcpy(setup.public_artifacts.top_stateless_leaves.data(), public_data.data() + offset, TOP_STATELESS_LEAVES_SIZE);
+        setup.key_id = public_key_id_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.root.data());
+
+        StatefulSigningStore store0(setup.party0.state_log_path);
+        StatefulSigningStore store1(setup.party1.state_log_path);
+        store0.initialize_key(setup.key_id);
+        store1.initialize_key(setup.key_id);
 
         return setup;
+    }
+
+    std::string local_simulator_inspect(const std::string& directory)
+    {
+        auto setup = load_local_simulator_setup(directory);
+        StatefulSigningStore store0(setup.party0.state_log_path);
+        StatefulSigningStore store1(setup.party1.state_log_path);
+
+        std::ostringstream out;
+        out << "directory=" << directory << "\n";
+        out << "key_id=" << setup.key_id << "\n";
+        out << "pk_seed=" << bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
+        out << "pk_root=" << bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";
+        out << "next_q_party0=" << store0.next_q() << "\n";
+        out << "next_q_party1=" << store1.next_q() << "\n";
+        out << "sessions_party0=" << store0.sessions().size() << "\n";
+        out << "sessions_party1=" << store1.sessions().size() << "\n";
+        if (store0.active_session().has_value())
+        {
+            out << "active_sid_party0=" << store0.active_session()->sid << "\n";
+        }
+        if (store1.active_session().has_value())
+        {
+            out << "active_sid_party1=" << store1.active_session()->sid << "\n";
+        }
+
+        return out.str();
     }
 }

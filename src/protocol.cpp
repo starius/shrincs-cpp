@@ -152,6 +152,15 @@ namespace MPC
         return out;
     }
 
+    std::string public_key_id_hex(const unsigned char* pk_seed, const unsigned char* pk_root)
+    {
+        std::array<unsigned char, 2 * N> data;
+        memcpy(data.data(), pk_seed, N);
+        memcpy(data.data() + N, pk_root, N);
+        auto digest = sha3_256_digest(data.data(), data.size());
+        return bytes_to_hex(digest.data(), digest.size());
+    }
+
     std::string hash_message_hex(const std::vector<unsigned char>& message)
     {
         auto digest = sha3_256_digest(message.data(), message.size());
