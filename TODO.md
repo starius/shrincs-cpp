@@ -261,27 +261,75 @@ Follow-up:
   - evaluate a fixed SHA-256 compression circuit,
   - or split the protocol further around the public second block.
 
+### 15. Use real `DefaultBaseOT` outputs to seed the first `SilentOtTriple` backend spike
+
+Decision:
+
+- for the first real `secure_prf_msg(...)` backend spike, generate the
+  `SilentOtTriple` base OTs explicitly with `DefaultBaseOT` (`MR_KYBER` in the
+  current build) instead of relying on `SilentOtTriple::genBaseOts(...)`.
+
+Reason:
+
+- it reuses the exact repo-local PQ base-OT path already validated by
+  `tools/mpc_ot_smoke`;
+- it keeps the first backend spike dealerless and post-quantum without adding
+  another layer of silent-base-OT debugging;
+- it is easier to reason about when localizing failures between:
+  - base OT,
+  - silent triple expansion,
+  - and the SHA-256 GMW kernel itself.
+
+Follow-up:
+
+- once the backend is moved behind the main `secure_kernels` seam, reevaluate
+  whether to:
+  - keep explicit base-OT seeding,
+  - or return to `genBaseOts(...)` if an upstream-compatible usage pattern is
+    identified and validated.
+
+### 16. Work around the current `SilentOtTriple::baseCount(PRNG&)` receiver-choice under-padding in the standalone spike
+
+Decision:
+
+- pad the receiver base-choice vector locally to the sender-reported base-OT
+  count before calling `setBaseOts(...)`, and bind the padded result back into
+  the wrapper state.
+
+Reason:
+
+- the current wrapper-level `baseCount(PRNG&)` path appears to leave the
+  receiver choice vector shorter than the malicious base-OT count for the
+  `SilentOtTriple` wrapper, while the underlying sender/receiver counts still
+  determine a valid malicious run;
+- this was the only blocker remaining after:
+  - remote compilation succeeded,
+  - and real `DefaultBaseOT` seeding was in place.
+
+Follow-up:
+
+- do not treat this workaround as final design;
+- if this backend path graduates from standalone optional tooling to the main
+  backend, either:
+  - confirm the wrapper behavior against upstream tests/examples,
+  - or bypass the buggy helper path more explicitly in production code.
+
 ## Next Implementation Steps
 
-1. Start the first real `secure_prf_msg(...)` backend design behind
-   `secure_kernels`, using the now-validated `libOTe` dependency path.
-2. Decide the secure evaluation strategy for `prf_msg` itself:
-   - garbled circuit,
-   - binary GMW,
-   - or another small custom 2PC construction.
-   The new stateful block-layout helper should be the starting point for that
-   choice.
-3. Add a local two-party `libOTe` harness that can drive the future backend from
-   one process before introducing multi-process transport complexity.
-4. Add malicious-fault tests for stale transcript hashes and log mismatch cases
-   across parties.
-5. Add a stronger `replay` mode to the CLI that checks a saved signature against
-   the logged session metadata, not just the public key.
-6. Add malicious-fault tests for wrong chain-value shares and stale transcript
-   hashes.
-7. Decide whether the first real backend attempt should target only
-   `secure_prf_msg` or both `secure_prf_msg` and offline chain-cache generation
-   in the same branch.
+1. Move the standalone malicious `secure_prf_msg(...)` backend behind the main
+   `secure_kernels` seam instead of only the optional libOTe tool target.
+2. Add dedicated remote benchmarks for:
+   - standalone `prf_msg` backend latency,
+   - end-to-end setup plus one stateful sign using the real backend.
+3. Add malicious-fault tests around the real backend path:
+   - stale transcript binding,
+   - wrong-share injection,
+   - and replay/rollback handling.
+4. Decide whether the next real-MPC branch should:
+   - extend MPC to offline chain-cache generation,
+   - or stop after hardening/benchmarking the online `prf_msg` kernel.
+5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+   tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
 
