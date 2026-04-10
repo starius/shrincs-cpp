@@ -297,6 +297,9 @@ The next implementation step should be:
 
 ## Key Recent Commits
 
+- `649af65` `Add libOTe prf_msg backend spike tooling`
+- `e5a88e2` `Log libOTe backend spike decisions`
+- `ef02831` `Refresh MPC plan after real prf backend spike`
 - `daabd21` `Add remote libOTe OT smoke test tooling`
 - `8f47f1b` `Record OT smoke-test backend decisions`
 - `4d09084` `Factor stateful prf_msg block layout`
