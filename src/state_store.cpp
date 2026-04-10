@@ -1,0 +1,262 @@
+#include "mpc/state_store.h"
+
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <stdexcept>
+
+namespace MPC
+{
+    namespace
+    {
+        std::string status_to_string(SessionStatus status)
+        {
+            switch (status)
+            {
+                case SessionStatus::RESERVED:
+                    return "reserved";
+                case SessionStatus::CONSUMED:
+                    return "consumed";
+                case SessionStatus::BURNED:
+                    return "burned";
+            }
+
+            throw std::runtime_error("Unknown session status");
+        }
+
+        SessionStatus status_from_string(const std::string& value)
+        {
+            if (value == "reserved")
+            {
+                return SessionStatus::RESERVED;
+            }
+            if (value == "consumed")
+            {
+                return SessionStatus::CONSUMED;
+            }
+            if (value == "burned")
+            {
+                return SessionStatus::BURNED;
+            }
+
+            throw std::runtime_error("Unknown session status");
+        }
+
+        bool is_terminal(SessionStatus status)
+        {
+            return status == SessionStatus::CONSUMED || status == SessionStatus::BURNED;
+        }
+    }
+
+    StatefulSigningStore::StatefulSigningStore(const std::string& log_path) : log_path_(log_path)
+    {
+        load();
+    }
+
+    void StatefulSigningStore::reserve(const std::string& sid, uint32_t q, const std::string& message_hash)
+    {
+        if (sid.empty())
+        {
+            throw std::runtime_error("Session id must not be empty");
+        }
+        if (message_hash.empty())
+        {
+            throw std::runtime_error("Message hash must not be empty");
+        }
+        if (find_session_index(sid).has_value())
+        {
+            throw std::runtime_error("Session id already exists");
+        }
+
+        auto active = active_session();
+        if (active.has_value())
+        {
+            throw std::runtime_error("Another session is already reserved");
+        }
+
+        if (q != next_q())
+        {
+            throw std::runtime_error("Reservation must use the next available q");
+        }
+
+        SessionRecord record{sid, q, message_hash, SessionStatus::RESERVED};
+        append_line(status_to_string(record.status) + " " + sid + " " + std::to_string(q) + " " + message_hash);
+        sessions_.push_back(record);
+    }
+
+    void StatefulSigningStore::consume(const std::string& sid)
+    {
+        auto index = find_session_index(sid);
+        if (!index.has_value())
+        {
+            throw std::runtime_error("Unknown session id");
+        }
+        if (sessions_[*index].status != SessionStatus::RESERVED)
+        {
+            throw std::runtime_error("Only reserved sessions can be consumed");
+        }
+
+        append_line(status_to_string(SessionStatus::CONSUMED) + " " + sid);
+        sessions_[*index].status = SessionStatus::CONSUMED;
+    }
+
+    void StatefulSigningStore::burn(const std::string& sid)
+    {
+        auto index = find_session_index(sid);
+        if (!index.has_value())
+        {
+            throw std::runtime_error("Unknown session id");
+        }
+        if (sessions_[*index].status != SessionStatus::RESERVED)
+        {
+            throw std::runtime_error("Only reserved sessions can be burned");
+        }
+
+        append_line(status_to_string(SessionStatus::BURNED) + " " + sid);
+        sessions_[*index].status = SessionStatus::BURNED;
+    }
+
+    uint32_t StatefulSigningStore::next_q() const
+    {
+        uint32_t max_q = 0;
+        for (const auto& session : sessions_)
+        {
+            if (session.q > max_q)
+            {
+                max_q = session.q;
+            }
+        }
+
+        return max_q + 1;
+    }
+
+    std::optional<SessionRecord> StatefulSigningStore::active_session() const
+    {
+        for (const auto& session : sessions_)
+        {
+            if (session.status == SessionStatus::RESERVED)
+            {
+                return session;
+            }
+        }
+
+        return std::nullopt;
+    }
+
+    const std::vector<SessionRecord>& StatefulSigningStore::sessions() const
+    {
+        return sessions_;
+    }
+
+    void StatefulSigningStore::load()
+    {
+        sessions_.clear();
+
+        if (!std::filesystem::exists(log_path_))
+        {
+            return;
+        }
+
+        std::ifstream in(log_path_);
+        if (!in.is_open())
+        {
+            throw std::runtime_error("Unable to open state log");
+        }
+
+        std::string line;
+        while (std::getline(in, line))
+        {
+            if (line.empty())
+            {
+                continue;
+            }
+
+            std::istringstream parser(line);
+            std::string status_str;
+            parser >> status_str;
+            SessionStatus status = status_from_string(status_str);
+
+            if (status == SessionStatus::RESERVED)
+            {
+                SessionRecord record;
+                parser >> record.sid >> record.q >> record.message_hash;
+                record.status = status;
+
+                if (record.sid.empty() || record.message_hash.empty() || parser.fail())
+                {
+                    throw std::runtime_error("Malformed reservation line in state log");
+                }
+                if (find_session_index(record.sid).has_value())
+                {
+                    throw std::runtime_error("Duplicate session id in state log");
+                }
+                if (active_session().has_value())
+                {
+                    throw std::runtime_error("State log contains multiple active sessions");
+                }
+                if (record.q != next_q())
+                {
+                    throw std::runtime_error("State log contains a non-sequential q reservation");
+                }
+
+                sessions_.push_back(record);
+                continue;
+            }
+
+            std::string sid;
+            parser >> sid;
+            if (sid.empty() || parser.fail())
+            {
+                throw std::runtime_error("Malformed terminal line in state log");
+            }
+
+            auto index = find_session_index(sid);
+            if (!index.has_value())
+            {
+                throw std::runtime_error("State log references an unknown session");
+            }
+            if (is_terminal(sessions_[*index].status))
+            {
+                throw std::runtime_error("State log repeats a terminal transition");
+            }
+
+            sessions_[*index].status = status;
+        }
+    }
+
+    void StatefulSigningStore::append_line(const std::string& line)
+    {
+        std::filesystem::path path(log_path_);
+        if (!path.parent_path().empty())
+        {
+            std::filesystem::create_directories(path.parent_path());
+        }
+
+        std::ofstream out(log_path_, std::ios::app);
+        if (!out.is_open())
+        {
+            throw std::runtime_error("Unable to append to state log");
+        }
+
+        out << line << "\n";
+        out.flush();
+
+        if (!out.good())
+        {
+            throw std::runtime_error("Failed to flush state log");
+        }
+    }
+
+    std::optional<size_t> StatefulSigningStore::find_session_index(const std::string& sid) const
+    {
+        for (size_t i = 0; i < sessions_.size(); i++)
+        {
+            if (sessions_[i].sid == sid)
+            {
+                return i;
+            }
+        }
+
+        return std::nullopt;
+    }
+}

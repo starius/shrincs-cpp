@@ -1,7 +1,19 @@
 #include <gtest/gtest.h>
+#include <chrono>
+#include <filesystem>
+#include <unistd.h>
 #include "shrincs.h"
+#include "mpc/state_store.h"
 
 using namespace SHRINCS;
+
+namespace {
+    std::string unique_state_log_path(const std::string& name) {
+        auto path = std::filesystem::temp_directory_path() /
+            (name + "-" + std::to_string(::getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".log");
+        return path.string();
+    }
+}
 
 TEST(WOTSTest, SignVerify) {
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0);
@@ -176,6 +188,73 @@ TEST(FORSTest, ExtractBits) {
     EXPECT_EQ(bits_22, 4194303);
 
     delete[] message;
+}
+
+TEST(StateStoreTest, ReserveConsumeAndReload) {
+    auto path = unique_state_log_path("state-store-consume");
+
+    {
+        MPC::StatefulSigningStore store(path);
+        EXPECT_EQ(store.next_q(), 1u);
+
+        store.reserve("sid-1", 1, "deadbeef");
+        ASSERT_TRUE(store.active_session().has_value());
+        EXPECT_EQ(store.active_session()->q, 1u);
+        EXPECT_EQ(store.next_q(), 2u);
+
+        store.consume("sid-1");
+        EXPECT_FALSE(store.active_session().has_value());
+        EXPECT_EQ(store.sessions().size(), 1u);
+        EXPECT_EQ(store.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    }
+
+    {
+        MPC::StatefulSigningStore reloaded(path);
+        EXPECT_FALSE(reloaded.active_session().has_value());
+        EXPECT_EQ(reloaded.next_q(), 2u);
+        ASSERT_EQ(reloaded.sessions().size(), 1u);
+        EXPECT_EQ(reloaded.sessions()[0].sid, "sid-1");
+        EXPECT_EQ(reloaded.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    }
+
+    std::filesystem::remove(path);
+}
+
+TEST(StateStoreTest, BurnedSessionConsumesQ) {
+    auto path = unique_state_log_path("state-store-burn");
+
+    {
+        MPC::StatefulSigningStore store(path);
+        store.reserve("sid-1", 1, "cafe");
+        store.burn("sid-1");
+        EXPECT_FALSE(store.active_session().has_value());
+        EXPECT_EQ(store.next_q(), 2u);
+        EXPECT_EQ(store.sessions()[0].status, MPC::SessionStatus::BURNED);
+    }
+
+    {
+        MPC::StatefulSigningStore reloaded(path);
+        EXPECT_EQ(reloaded.next_q(), 2u);
+        EXPECT_EQ(reloaded.sessions()[0].status, MPC::SessionStatus::BURNED);
+    }
+
+    std::filesystem::remove(path);
+}
+
+TEST(StateStoreTest, RejectsConcurrentOrOutOfOrderReservations) {
+    auto path = unique_state_log_path("state-store-order");
+
+    MPC::StatefulSigningStore store(path);
+    store.reserve("sid-1", 1, "a1");
+
+    EXPECT_THROW(store.reserve("sid-2", 1, "a2"), std::runtime_error);
+    EXPECT_THROW(store.reserve("sid-2", 2, "a2"), std::runtime_error);
+
+    store.consume("sid-1");
+    EXPECT_THROW(store.reserve("sid-2", 3, "a2"), std::runtime_error);
+    EXPECT_NO_THROW(store.reserve("sid-2", 2, "a2"));
+
+    std::filesystem::remove(path);
 }
 
 TEST(SHRINCSTest, StatefulSignVerify) {
