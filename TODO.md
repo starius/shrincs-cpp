@@ -314,10 +314,58 @@ Follow-up:
   - confirm the wrapper behavior against upstream tests/examples,
   - or bypass the buggy helper path more explicitly in production code.
 
+### 17. Keep the real libOTe backend optional, but expose it through `SecureKernels`
+
+Decision:
+
+- move the real `prf_msg` backend behind the shared `SecureKernels` seam,
+  while keeping the default repo build and default simulator path free of any
+  `libOTe` dependency.
+
+Reason:
+
+- this satisfies the architectural goal of having a real backend that plugs
+  into the same simulator/signing flow as the cleartext backend;
+- it avoids forcing every normal repo build, test run, and developer workflow
+  to link against `libOTe`;
+- it keeps the path open to later choose whether:
+  - the default backend should change,
+  - or the real backend should remain an opt-in build/runtime choice.
+
+Follow-up:
+
+- if the next milestone is a libOTe-backed simulator CLI, add a separate
+  libOTe-enabled build target rather than bloating the default `make test`
+  path.
+
+### 18. Distinguish early-kernel failures from late-share failures in the state log
+
+Decision:
+
+- treat failures before transcript binding and failures after transcript binding
+  as distinct operational cases, and test both explicitly.
+
+Reason:
+
+- an injected `secure_prf_msg(...)` failure occurs before transcript binding,
+  so the burned session should have:
+  - no transcript hash,
+  - and the next successful sign should advance to the next `q`;
+- a wrong-share / bad-chain-value failure occurs after transcript binding, so a
+  burned session should keep:
+  - the bound transcript hash,
+  - while still burning `q`.
+
+Follow-up:
+
+- keep these two fault classes separate in future replay/rollback hardening, so
+  tooling does not incorrectly assume that every burned session lacks a
+  transcript hash.
+
 ## Next Implementation Steps
 
-1. Move the standalone malicious `secure_prf_msg(...)` backend behind the main
-   `secure_kernels` seam instead of only the optional libOTe tool target.
+1. Add a libOTe-enabled simulator/setup CLI target that can use the real
+   backend without depending on the standalone smoke tool.
 2. Add dedicated remote benchmarks for:
    - standalone `prf_msg` backend latency,
    - end-to-end setup plus one stateful sign using the real backend.
