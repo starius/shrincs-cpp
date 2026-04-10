@@ -4,6 +4,7 @@
 #include <unistd.h>
 #include "shrincs.h"
 #include "mpc/persistence.h"
+#include "mpc/prf_msg_layout.h"
 #include "mpc/protocol.h"
 #include "mpc/simulator.h"
 #include "mpc/stateful_setup.h"
@@ -441,6 +442,46 @@ TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
     MPC::CleartextSimulatorKernels kernels;
     auto actual = kernels.secure_prf_msg(lhs, rhs, combined.pk_seed.data(), message);
     EXPECT_EQ(actual, expected);
+}
+
+TEST(MPCPrfMsgLayoutTest, StatefulLayoutMatchesCurrentTwoBlockEncoding) {
+    std::array<unsigned char, N> sk_prf{};
+    std::array<unsigned char, N> pk_seed{};
+    std::vector<unsigned char> message(32);
+
+    for (size_t i = 0; i < N; i++) {
+        sk_prf[i] = static_cast<unsigned char>(0x10 + i);
+        pk_seed[i] = static_cast<unsigned char>(0x40 + i);
+    }
+    for (size_t i = 0; i < message.size(); i++) {
+        message[i] = static_cast<unsigned char>(0x80 + i);
+    }
+
+    auto layout = MPC::build_stateful_prf_msg_layout(pk_seed.data(), message);
+    auto block0 = MPC::assemble_stateful_prf_msg_block0(sk_prf.data(), layout);
+
+    std::array<unsigned char, 128> padded{};
+    memcpy(padded.data(), sk_prf.data(), N);
+    memcpy(padded.data() + N, pk_seed.data(), N);
+    memcpy(padded.data() + 2 * N, pk_seed.data(), N);
+    memcpy(padded.data() + 3 * N, message.data(), 32);
+    padded[80] = 0x00;
+    padded[81] = 0x00;
+    padded[82] = 0x00;
+    padded[83] = 0x00;
+    padded[84] = 0x80;
+    padded[126] = 0x02;
+    padded[127] = 0xA0;
+
+    EXPECT_TRUE(memcmp(block0.data(), padded.data(), 64) == 0);
+    EXPECT_TRUE(memcmp(layout.block1.data(), padded.data() + 64, 64) == 0);
+}
+
+TEST(MPCPrfMsgLayoutTest, RejectsUnexpectedMessageLength) {
+    std::array<unsigned char, N> pk_seed{};
+    std::vector<unsigned char> short_message(31, 0xAA);
+
+    EXPECT_THROW(MPC::build_stateful_prf_msg_layout(pk_seed.data(), short_message), std::runtime_error);
 }
 
 TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {
