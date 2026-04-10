@@ -997,6 +997,42 @@ Intuition:
 - `a` and `k` control FORS behavior;
 - `hsf`, `hsl`, and `d` control how many signatures the stateful and stateless paths support and how large those proofs are.
 
+#### `SHRINCS-B` versus `SHRINCS-L`
+
+SHRINCS has two named **parameter sets**:
+
+- `SHRINCS-B`: **Bitcoin-optimized**
+- `SHRINCS-L`: **Liquid-optimized**
+
+The point of this naming is:
+
+- `SHRINCS-B` prioritizes **smaller signatures**, at the cost of more
+  verification hashing;
+- `SHRINCS-L` prioritizes **lower verification cost**, at the cost of larger
+  signatures.
+
+This is a separate axis from **stateful** versus **stateless** signing.
+
+- `stateful` versus `stateless` tells you **which signing mode** is being used;
+- `B` versus `L` tells you **which parameter preset** the whole scheme is using.
+
+So both parameter sets contain both signing modes:
+
+- stateful `SHRINCS-B`
+- stateless `SHRINCS-B`
+- stateful `SHRINCS-L`
+- stateless `SHRINCS-L`
+
+In the current code, the main differences between `B` and `L` are the WOTS/stateful
+parameters:
+
+- `SHRINCS-B`: `w = 256`, `l = 16`, `S_wn = 2040`, `hsf = 158`
+- `SHRINCS-L`: `w = 4`, `l = 64`, `S_wn = 140`, `hsf = 206`
+
+while the stateless hypertree / FORS parameters are the same in this repository:
+
+- `n = 16`, `hsl = 24`, `d = 2`, `a = 22`, `k = 6`
+
 ### 23. Threshold / MPC Terms Used Later
 
 The rest of the note discusses threshold signing and MPC, so here is the vocabulary.
