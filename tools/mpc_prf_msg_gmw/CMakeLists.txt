@@ -18,7 +18,7 @@ add_executable(
   ${SHRINCS_SOURCES}
 )
 
-target_compile_definitions(mpc_prf_msg_gmw PRIVATE SHRINCS_L)
+target_compile_definitions(mpc_prf_msg_gmw PRIVATE SHRINCS_L MPC_ENABLE_LIBOTE_SECURE_KERNELS)
 target_compile_options(mpc_prf_msg_gmw PRIVATE -Wno-deprecated-declarations)
 target_include_directories(
   mpc_prf_msg_gmw

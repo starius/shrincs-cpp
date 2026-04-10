@@ -2,6 +2,7 @@
 #define MPC_SECURE_KERNELS_H
 
 #include <array>
+#include <memory>
 #include <vector>
 
 #include "mpc/protocol.h"
@@ -41,6 +42,8 @@ namespace MPC
     };
 
     SecureKernels& default_secure_kernels();
+    bool libote_prf_msg_gmw_available();
+    std::unique_ptr<SecureKernels> make_libote_prf_msg_gmw_kernels();
 }
 
 #endif

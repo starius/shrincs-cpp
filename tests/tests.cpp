@@ -18,6 +18,18 @@ namespace {
             (name + "-" + std::to_string(::getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".log");
         return path.string();
     }
+
+    class ThrowingPrfKernels : public MPC::CleartextSimulatorKernels {
+        public:
+            std::array<unsigned char, R_LEN> secure_prf_msg(
+                const MPC::DealerlessSeedShares&,
+                const MPC::DealerlessSeedShares&,
+                const unsigned char*,
+                const std::vector<unsigned char>&) override
+            {
+                throw std::runtime_error("injected secure_prf_msg failure");
+            }
+    };
 }
 
 TEST(WOTSTest, SignVerify) {
@@ -690,6 +702,49 @@ TEST(MPCSimulatorTest, WrongShareBurnsQ) {
     EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::BURNED);
     EXPECT_EQ(store0.next_q(), 2u);
     EXPECT_EQ(store1.next_q(), 2u);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, SecurePrfFailureBurnsQAndNextSignAdvances) {
+    auto party0_log = unique_state_log_path("mpc-sim-prf-fail-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-prf-fail-party1");
+
+    ThrowingPrfKernels failing_kernels;
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log, failing_kernels);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x58);
+
+    EXPECT_THROW(MPC::simulate_local_stateful_sign(setup, message, "sid-fail", failing_kernels), std::runtime_error);
+
+    MPC::StatefulSigningStore burned0(party0_log);
+    MPC::StatefulSigningStore burned1(party1_log);
+    ASSERT_EQ(burned0.sessions().size(), 1u);
+    ASSERT_EQ(burned1.sessions().size(), 1u);
+    EXPECT_EQ(burned0.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_EQ(burned1.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_FALSE(burned0.sessions()[0].transcript_hash.has_value());
+    EXPECT_FALSE(burned1.sessions()[0].transcript_hash.has_value());
+    EXPECT_EQ(burned0.next_q(), 2u);
+    EXPECT_EQ(burned1.next_q(), 2u);
+
+    MPC::CleartextSimulatorKernels recovery_kernels;
+    auto recovered = MPC::simulate_local_stateful_sign(setup, message, "sid-recover", recovery_kernels);
+    EXPECT_EQ(recovered.q, 2u);
+    EXPECT_TRUE(shrincs_verify(message, recovered.signature.data(), recovered.signature.size(), setup.public_artifacts.pk));
+
+    MPC::StatefulSigningStore final0(party0_log);
+    MPC::StatefulSigningStore final1(party1_log);
+    ASSERT_EQ(final0.sessions().size(), 2u);
+    ASSERT_EQ(final1.sessions().size(), 2u);
+    EXPECT_EQ(final0.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_EQ(final1.sessions()[0].status, MPC::SessionStatus::BURNED);
+    EXPECT_EQ(final0.sessions()[1].status, MPC::SessionStatus::CONSUMED);
+    EXPECT_EQ(final1.sessions()[1].status, MPC::SessionStatus::CONSUMED);
+    ASSERT_TRUE(final0.sessions()[1].transcript_hash.has_value());
+    ASSERT_TRUE(final1.sessions()[1].transcript_hash.has_value());
+    EXPECT_EQ(*final0.sessions()[1].transcript_hash, recovered.transcript_hash);
+    EXPECT_EQ(*final1.sessions()[1].transcript_hash, recovered.transcript_hash);
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);
