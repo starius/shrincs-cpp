@@ -451,6 +451,30 @@ In other words:
 - `H_grind` is about finding a valid WOTS+C representation of that message
   digest.
 
+It is also important not to confuse `R` with `ctr`.
+
+- `R` is the per-signature randomizer.
+  It is chosen first, before `H_msg` is evaluated.
+  In the stateful WOTS+C path it comes from `PRF_msg(SK.prf, ...)`.
+- `ctr` is the grinding counter.
+  It is chosen second, only after the first digest is already known.
+  The signer increments `ctr = 0, 1, 2, ...` until `H_grind(...)` lands in a
+  valid constant-sum encoding.
+
+So the order is:
+
+1. choose / derive `R`;
+2. compute `digest = H_msg(...)`;
+3. search for a valid `ctr` using `H_grind(...)`;
+4. sign the resulting base-`w` positions.
+
+For the stateful WOTS+C signature format, both values are carried in the
+signature because the verifier needs both of them:
+
+- `R` so it can recompute the first randomized digest;
+- `ctr` so it can recompute the public grinding result and recover the same
+  base-`w` digits.
+
 This is a crucial design fact.
 
 Once `R` is known:
@@ -649,6 +673,7 @@ So unlike stateful WOTS+C:
 
 - the FORS+C grinding loop is not public;
 - every trial consumes a secret-key PRF evaluation.
+- the verifier sees only the final `R`, not the internal search counter `ctr`.
 
 That is the main reason the stateless threshold path is hard.
 
