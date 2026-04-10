@@ -81,17 +81,72 @@ Reason:
 - that is the narrowest version that still satisfies the stated security bar;
 - it is realistic for the first end-to-end prototype.
 
+### 6. Commit the full dealerless share bundle with one SHA3-256 digest per party
+
+Decision:
+
+- for simulator/setup v0, commit each party's `(seed_share, prf_share, pk_seed_share)`
+  as one structured SHA3-256 digest, not three separate commitments.
+
+Reason:
+
+- it keeps the commit/open step simple and deterministic;
+- it avoids selective-opening ambiguity inside the local simulator;
+- it is enough for the dealerless 2-of-2 PoC path.
+
+Follow-up:
+
+- if later we need finer-grained auditing or partial reruns, revisit whether the
+  setup commitment should be split into multiple domain-separated fields.
+
+### 7. Use XOR-split cleartext chain-cache shares in the simulator
+
+Decision:
+
+- until `secure_wots_chain_batch(...)` exists, derive the cleartext stateful
+  chain cache once and split it into random XOR shares for the two local parties.
+
+Reason:
+
+- it preserves the intended online data flow:
+  each party releases only its share of the selected chain value;
+- it lets the protocol/state layer advance before the real MPC backend lands;
+- it stays honest about what is and is not already secure.
+
+Follow-up:
+
+- replace this simulator-only cache splitting with secure offline chain
+  generation as soon as the MPC kernel layer starts.
+
+### 8. Require fresh state logs per simulated key
+
+Decision:
+
+- `simulate_local_setup(...)` refuses to start if either party log already
+  contains sessions.
+
+Reason:
+
+- reusing a `q` log across different simulated keys is operationally dangerous;
+- the local simulator should fail closed on state hygiene.
+
+Follow-up:
+
+- later, add explicit key identifiers to the state log so reuse can be detected
+  more precisely.
+
 ## Next Implementation Steps
 
-1. Add public-leaf tree builders so UXMSS and the top stateless root can be
-   derived from already opened WOTS endpoints.
-2. Add a durable `q` reservation/burn state store with transcript binding.
-3. Add a local two-party simulator skeleton and transcript format.
-4. Add cleartext cache-generation utilities for stateful WOTS chain values.
-5. Start the minimal MPC backend around:
+1. Bind state-log reservations to the signing transcript hash, not only
+   `H(message)`.
+2. Add cache-entry commitments for the released `(q, chain, step)` values.
+3. Add a small tool or binary that runs the local simulator from the command
+   line for setup/sign/replay.
+4. Start the minimal MPC backend around:
    - dealerless seed generation,
    - online `secure_prf_msg`,
    - offline chain-batch generation.
+5. Add remote helper scripts so sync/build/test on `shrinks-dev` is one command.
 
 ## Remote Work Notes
 
