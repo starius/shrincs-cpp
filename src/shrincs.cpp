@@ -95,6 +95,50 @@ namespace SHRINCS {
         delete[] pk_sf;
     }
 
+    unsigned char* shrincs_sign_stateful_from_precomputed(const std::vector<unsigned char> message, const PublicKey& pk, const unsigned char* sl, uint32_t q, const unsigned char* r, const unsigned char* chain_values, const unsigned char* auth)
+    {
+        if (q < 1 || q > HSF + 1)
+        {
+            throw std::runtime_error("Invalid signature number");
+        }
+
+        unsigned char* adrs = new unsigned char[32]();
+
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+
+        hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+        // Add zeros
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+        setLayerAddress(adrs, 0);
+        setTreeAddress(adrs, 0, 0);
+
+        unsigned char digest[N];
+        unsigned char msg_digits[L];
+        uint32_t ctr;
+        WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs, q, true, false, digest, &ctr, msg_digits);
+
+        auto wots_sig = WOTS_C::wots_signature_from_parts(r, ctr, chain_values);
+        auto uxmss_sig = UXMSS::uxmss_signature_from_parts(wots_sig, auth, q);
+
+        uint32_t auth_nodes = q;
+        if (auth_nodes > HSF)
+        {
+            auth_nodes -= 1;
+        }
+
+        unsigned char* sig = new unsigned char[N + WOTS_SIGN_LEN + auth_nodes * N];
+        memcpy(sig, sl, N);
+        memcpy(sig + N, uxmss_sig, WOTS_SIGN_LEN + auth_nodes * N);
+
+        delete[] uxmss_sig;
+        delete[] wots_sig;
+        delete[] adrs;
+        return sig;
+    }
+
     unsigned char* shrincs_sign_stateful(const std::vector<unsigned char> message, SecretKey& sk, State& state)
     {
         if (!state.valid) {
@@ -117,20 +161,29 @@ namespace SHRINCS {
         hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
         hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
 
-        auto uxmss_sig = UXMSS::uxmss_sign(message.data(), message.size(), sk.seed.data(), sk.prf.data(), sk.pk.seed.data(), sk.pk.root.data(), hash_ctx, adrs, q);
+        unsigned char opt_rand[N];
+        memcpy(opt_rand, sk.pk.seed.data(), N);
+
+        unsigned char r[R_LEN];
+        prf_msg(sk.prf.data(), sk.pk.seed.data(), opt_rand, message.data(), message.size(), false, 0, R_LEN, r);
+
+        setLayerAddress(adrs, 0);
+        setTreeAddress(adrs, 0, 0);
+
+        unsigned char digest[N];
+        unsigned char msg_digits[L];
+        uint32_t ctr;
+        WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, sk.pk.seed.data(), sk.pk.root.data(), adrs, q, true, false, digest, &ctr, msg_digits);
+
+        unsigned char chain_values[L * N];
+        WOTS_C::wots_chain_values(sk.seed.data(), msg_digits, hash_ctx, adrs, q, true, chain_values);
+
+        auto auth = UXMSS::uxmss_auth_path(sk.seed.data(), hash_ctx, adrs, q);
         state.q = q;
         state.valid = true;
+        unsigned char* sig = shrincs_sign_stateful_from_precomputed(message, sk.pk, sk.sl.data(), q, r, chain_values, auth);
 
-        if (q > HSF)
-        {
-            q -= 1;
-        }
-
-        unsigned char* sig = new unsigned char[N + WOTS_SIGN_LEN + q * N];
-        memcpy(sig, sk.sl.data(), N);
-        memcpy(sig + N, uxmss_sig, WOTS_SIGN_LEN + q * N);
-
-        delete[] uxmss_sig;
+        delete[] auth;
         delete[] adrs;
         return sig;
     }

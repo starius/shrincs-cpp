@@ -162,6 +162,57 @@ TEST(SHRINCSTest, StatefulSignVerify) {
     }
 }
 
+TEST(SHRINCSTest, StatefulSignFromPrecomputedMatchesDefault) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x42);
+    state.q = 9;
+
+    auto direct_signature = shrincs_sign_stateful(message, sk, state);
+    uint32_t q = state.q;
+
+    unsigned char opt_rand[N];
+    memcpy(opt_rand, pk.seed.data(), N);
+
+    unsigned char r[R_LEN];
+    prf_msg(sk.prf.data(), pk.seed.data(), opt_rand, message.data(), message.size(), false, 0, R_LEN, r);
+
+    unsigned char* adrs = new unsigned char[32]();
+
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+    setLayerAddress(adrs, 0);
+    setTreeAddress(adrs, 0, 0);
+
+    unsigned char digest[N];
+    unsigned char msg_digits[L];
+    uint32_t ctr;
+    WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs, q, true, false, digest, &ctr, msg_digits);
+
+    unsigned char chain_values[L * N];
+    WOTS_C::wots_chain_values(sk.seed.data(), msg_digits, hash_ctx, adrs, q, true, chain_values);
+
+    auto auth = UXMSS::uxmss_auth_path(sk.seed.data(), hash_ctx, adrs, q);
+    auto cached_signature = shrincs_sign_stateful_from_precomputed(message, pk, sk.sl.data(), q, r, chain_values, auth);
+
+    uint32_t sig_len = N + WOTS_SIGN_LEN + q * N;
+    EXPECT_EQ(memcmp(direct_signature, cached_signature, sig_len), 0);
+
+    delete[] adrs;
+    delete[] auth;
+    delete[] direct_signature;
+    delete[] cached_signature;
+}
+
 TEST(SHRINCSTest, StatelessSignVerify) {
     PublicKey pk = PublicKey();
     SecretKey sk = SecretKey();

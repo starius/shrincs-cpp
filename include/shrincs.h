@@ -43,6 +43,7 @@ namespace SHRINCS {
 
     void shrincs_key_gen(PublicKey& out_pk, SecretKey& out_sk, State& out_state);
     void shrincs_restore(const unsigned char* seed, PublicKey& out_pk, SecretKey& out_sk, State& out_state);
+    unsigned char* shrincs_sign_stateful_from_precomputed(const std::vector<unsigned char> message, const PublicKey& pk, const unsigned char* sl, uint32_t q, const unsigned char* r, const unsigned char* chain_values, const unsigned char* auth);
     unsigned char* shrincs_sign_stateful(const std::vector<unsigned char> message, SecretKey& sk, State& state);
     unsigned char* shrincs_sign_stateless(const std::vector<unsigned char> message, SecretKey& sk);
     bool shrincs_verify_stateful(const std::vector<unsigned char> message, const unsigned char* sig, uint32_t sig_len, PublicKey& pk);

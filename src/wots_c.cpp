@@ -2,6 +2,27 @@
 
 namespace WOTS_C 
 {
+    namespace
+    {
+        void resolve_wots_types(bool sf, uint32_t& wots_hash, uint32_t& wots_pk, uint32_t& wots_prf_type, uint32_t& h_msg_type)
+        {
+            if (sf)
+            {
+                wots_hash = SF_WOTS_HASH;
+                wots_pk = SF_WOTS_PK;
+                wots_prf_type = SF_WOTS_PRF;
+                h_msg_type = SF_H_MSG;
+            }
+            else
+            {
+                wots_hash = SL_WOTS_HASH;
+                wots_pk = SL_WOTS_PK;
+                wots_prf_type = SL_WOTS_PRF;
+                h_msg_type = SL_H_MSG;
+            }
+        }
+    }
+
     void base_w(const unsigned char* message, unsigned char* out_buffer) 
     {
         int w_log = log2(W);
@@ -37,21 +58,76 @@ namespace WOTS_C
         }
     }
 
+    void wots_message_digest(const unsigned char* message, uint32_t message_len, const unsigned char* r, const unsigned char* pk_seed, const unsigned char* pk_root, unsigned char* adrs, bool sf, bool is_internal, unsigned char* digest_out)
+    {
+        uint32_t wots_hash, wots_pk, wots_prf_type, h_msg_type;
+        resolve_wots_types(sf, wots_hash, wots_pk, wots_prf_type, h_msg_type);
+
+        if (is_internal)
+        {
+            memcpy(digest_out, message, message_len);
+            return;
+        }
+
+        SHA256_CTX ctx;
+        SHA256_Init(&ctx);
+
+        setTypeAndClear(adrs, h_msg_type);
+        ctx = sha256_add_to_ctx(ctx, adrs, 32);
+        ctx = sha256_add_to_ctx(ctx, r, R_LEN);
+        ctx = sha256_add_to_ctx(ctx, pk_seed, N);
+        ctx = sha256_add_to_ctx(ctx, pk_root, N);
+        ctx = sha256_add_to_ctx(ctx, message, message_len);
+        sha256_finalize(ctx, digest_out);
+    }
+
+    void wots_prepare_signature_inputs(const unsigned char* message, uint32_t message_len, const unsigned char* r, const unsigned char* pk_seed, const unsigned char* pk_root, unsigned char* adrs, uint32_t keypair, bool sf, bool is_internal, unsigned char* digest_out, uint32_t* ctr_out, unsigned char* msg_out)
+    {
+        wots_message_digest(message, message_len, r, pk_seed, pk_root, adrs, sf, is_internal, digest_out);
+        *ctr_out = wots_grind(digest_out, N, pk_seed, adrs, keypair, msg_out, sf);
+    }
+
+    void wots_chain_values(const unsigned char* sk_seed, const unsigned char* msg, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, unsigned char* out)
+    {
+        uint32_t wots_hash, wots_pk, wots_prf_type, h_msg_type;
+        resolve_wots_types(sf, wots_hash, wots_pk, wots_prf_type, h_msg_type);
+
+        for (uint32_t i = 0; i < L; i++)
+        {
+            setTypeAndClear(adrs, wots_prf_type);
+            setKeyPairAddress(adrs, keypair);
+            setChainAddress(adrs, i);
+
+            auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+            ctx = sha256_add_to_ctx(ctx, sk_seed, N);
+
+            unsigned char sk_i[N];
+            sha256_finalize(ctx, sk_i);
+
+            setTypeAndClear(adrs, wots_hash);
+            setKeyPairAddress(adrs, keypair);
+            setChainAddress(adrs, i);
+
+            chain(sk_i, 0, msg[i], hash_ctx, adrs, out + i * N);
+        }
+    }
+
+    unsigned char* wots_signature_from_parts(const unsigned char* r, uint32_t ctr, const unsigned char* chain_values)
+    {
+        unsigned char* sig = new unsigned char[WOTS_SIGN_LEN];
+        memcpy(sig, r, R_LEN);
+
+        uint32_t ctr_be = htonl(ctr);
+        memcpy(sig + R_LEN, reinterpret_cast<const unsigned char*>(&ctr_be), 4);
+        memcpy(sig + R_LEN + 4, chain_values, L * N);
+
+        return sig;
+    }
+
     unsigned char* wots_pk_gen(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf)
     {
-        uint32_t WOTS_HASH, WOTS_PK, WOTS_PRF_TYPE;
-        if (sf)
-        {
-            WOTS_HASH = SF_WOTS_HASH;
-            WOTS_PK = SF_WOTS_PK;
-            WOTS_PRF_TYPE = SF_WOTS_PRF;
-        }
-        else
-        {
-            WOTS_HASH = SL_WOTS_HASH;
-            WOTS_PK = SL_WOTS_PK;
-            WOTS_PRF_TYPE = SL_WOTS_PRF;
-        }
+        uint32_t WOTS_HASH, WOTS_PK, WOTS_PRF_TYPE, H_MSG_TYPE;
+        resolve_wots_types(sf, WOTS_HASH, WOTS_PK, WOTS_PRF_TYPE, H_MSG_TYPE);
 
         unsigned char pk[L][N];
         uint32_t steps = W - 1;
@@ -170,98 +246,38 @@ namespace WOTS_C
 
     unsigned char* wots_sign(const unsigned char* message, uint32_t message_len, const unsigned char* sk_seed, const unsigned char* sk_prf, const unsigned char* pk_seed, const unsigned char* pk_root, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, bool is_internal) 
     {
-        unsigned char* sig = new unsigned char[WOTS_SIGN_LEN];
-
-        uint32_t WOTS_HASH, WOTS_PRF_TYPE, H_MSG_TYPE;
-        if (sf)
-        {
-            WOTS_HASH = SF_WOTS_HASH;
-            WOTS_PRF_TYPE = SF_WOTS_PRF;
-            H_MSG_TYPE = SF_H_MSG;
-        }
-        else
-        {
-            WOTS_HASH = SL_WOTS_HASH;
-            WOTS_PRF_TYPE = SL_WOTS_PRF;
-            H_MSG_TYPE = SL_H_MSG;
-        }
-
         // Or random(n)
         unsigned char opt_rand[N];
         memcpy(opt_rand, pk_seed, N);
         unsigned char* r = new unsigned char[R_LEN];
         prf_msg(sk_prf, pk_seed, opt_rand, message, message_len, false, 0, R_LEN, r);
 
-        unsigned char* digest = new unsigned char[N];
-        if (is_internal)
-        {
-            memcpy(digest, message, message_len);
-        }
-        else
-        {
-            SHA256_CTX ctx;
-            SHA256_Init(&ctx);
-
-            setTypeAndClear(adrs, H_MSG_TYPE);
-            ctx = sha256_add_to_ctx(ctx, adrs, 32);
-            ctx = sha256_add_to_ctx(ctx, r, R_LEN);
-            ctx = sha256_add_to_ctx(ctx, pk_seed, N);
-            ctx = sha256_add_to_ctx(ctx, pk_root, N);
-            ctx = sha256_add_to_ctx(ctx, message, message_len);
-            sha256_finalize(ctx, digest);
-        }
-
+        unsigned char digest[N];
         unsigned char msg[L];
-        uint32_t ctr = wots_grind(digest, N, pk_seed, adrs, keypair, msg, sf);
+        uint32_t ctr;
+        wots_prepare_signature_inputs(message, message_len, r, pk_seed, pk_root, adrs, keypair, sf, is_internal, digest, &ctr, msg);
 
-        memcpy(sig, r, R_LEN);
-        uint32_t offset = R_LEN;
+        unsigned char chain_values[L * N];
+        wots_chain_values(sk_seed, msg, hash_ctx, adrs, keypair, sf, chain_values);
 
-        uint32_t ctr_be = htonl(ctr);
-        memcpy(sig + offset, reinterpret_cast<const unsigned char*>(&ctr_be), 4);
-        offset += 4;
+        unsigned char* sig = wots_signature_from_parts(r, ctr, chain_values);
 
-        for (uint32_t i = 0; i < L; i++)
-        {
-            setTypeAndClear(adrs, WOTS_PRF_TYPE);
-            setKeyPairAddress(adrs, keypair);
-            setChainAddress(adrs, i);
-
-            auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
-            ctx = sha256_add_to_ctx(ctx, sk_seed, N);
-
-            unsigned char sk_i[N];
-            sha256_finalize(ctx, sk_i);
-
-            setTypeAndClear(adrs, WOTS_HASH);
-            setKeyPairAddress(adrs, keypair);
-            setChainAddress(adrs, i);
-
-            unsigned char tmp[N];
-            chain(sk_i, 0, msg[i], hash_ctx, adrs, tmp);
-            memcpy(sig + offset, tmp, N);
-            offset += N;
-        }
-        
         delete[] r;
-        delete[] digest;
         return sig;
     }
 
     unsigned char* wots_pk_from_sig(const unsigned char* sig, const unsigned char* message, uint32_t message_len, const unsigned char* pk_seed, const unsigned char* pk_root, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, bool is_internal)
     {
-        uint32_t WOTS_HASH, WOTS_PK, H_MSG_TYPE;
+        uint32_t WOTS_HASH, WOTS_PK;
         if (sf)
         {
             WOTS_HASH = SF_WOTS_HASH;
             WOTS_PK = SF_WOTS_PK;
-            H_MSG_TYPE = SF_H_MSG;
         }
         else
         {
             WOTS_HASH = SL_WOTS_HASH;
             WOTS_PK = SL_WOTS_PK;
-            H_MSG_TYPE = SL_H_MSG;
         }
 
         unsigned char r[R_LEN];
@@ -273,31 +289,14 @@ namespace WOTS_C
         ctr = ntohl(ctr);
         offset += 4;
 
-        unsigned char* digest = new unsigned char[N];
-        if (is_internal)
-        {
-            memcpy(digest, message, message_len);
-        }
-        else
-        {
-            SHA256_CTX ctx;
-            SHA256_Init(&ctx);
-
-            setTypeAndClear(adrs, H_MSG_TYPE);
-            ctx = sha256_add_to_ctx(ctx, adrs, 32);
-            ctx = sha256_add_to_ctx(ctx, r, R_LEN);
-            ctx = sha256_add_to_ctx(ctx, pk_seed, N);
-            ctx = sha256_add_to_ctx(ctx, pk_root, N);
-            ctx = sha256_add_to_ctx(ctx, message, message_len);
-            sha256_finalize(ctx, digest);
-        }
+        unsigned char digest[N];
+        wots_message_digest(message, message_len, r, pk_seed, pk_root, adrs, sf, is_internal, digest);
 
         unsigned char msg[L];
         bool valid = wots_digest(digest, N, pk_seed, ctr, adrs, keypair, msg, sf);
 
         if (!valid)
         {
-            delete[] digest;
             throw std::runtime_error("Wots message digest is not valid");
         }
 
@@ -329,7 +328,6 @@ namespace WOTS_C
         unsigned char* res = new unsigned char[N];
         sha256_finalize(ctx, res);
 
-        delete[] digest;
         return res;
     }
 }

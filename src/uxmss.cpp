@@ -81,6 +81,20 @@ namespace UXMSS
         return auth;
     }
 
+    unsigned char* uxmss_signature_from_parts(const unsigned char* wots_sig, const unsigned char* auth, uint32_t q)
+    {
+        if (q > HSF)
+        {
+            q -= 1;
+        }
+
+        unsigned char* res = new unsigned char[WOTS_SIGN_LEN + q * N];
+        memcpy(res, wots_sig, WOTS_SIGN_LEN);
+        memcpy(res + WOTS_SIGN_LEN, auth, q * N);
+
+        return res;
+    }
+
     unsigned char* uxmss_pk_from_sig(const unsigned char* wots_sig, const unsigned char* auth, const unsigned char* message, uint32_t message_len, const unsigned char* pk_seed, const unsigned char* pk_root, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t q)
     {
         setLayerAddress(adrs, 0);
@@ -135,15 +149,7 @@ namespace UXMSS
         setTreeAddress(adrs, 0, 0);
         auto wots_sig = wots_sign(message, message_len, sk_seed, sk_prf, pk_seed, pk_root, hash_ctx, adrs, q, true, false);
         auto auth = uxmss_auth_path(sk_seed, hash_ctx, adrs, q);
-
-        if (q > HSF)
-        {
-            q -= 1;
-        }
-
-        unsigned char* res = new unsigned char[WOTS_SIGN_LEN + q * N];
-        memcpy(res, wots_sig, WOTS_SIGN_LEN);
-        memcpy(res + WOTS_SIGN_LEN, auth, q * N);
+        unsigned char* res = uxmss_signature_from_parts(wots_sig, auth, q);
 
         delete[] wots_sig;
         delete[] auth;
