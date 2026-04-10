@@ -598,6 +598,29 @@ FORS is not one-time and not many-time.
 
 It is a **few-time signature**.
 
+ASCII picture:
+
+```text
+one FORS instance = k small Merkle trees
+
+tree 0               tree 1               ...               tree k-1
+
+    root_0              root_1                                root_{k-1}
+    /   \               /   \                                  /    \
+  ...   ...           ...   ...                              ...    ...
+  /       \           /       \                              /        \
+sk_0,0  sk_0,j0    sk_1,0  sk_1,j1                         sk_k-1,0 sk_k-1,j{k-1}
+
+message digest  --->  j0, j1, ..., j{k-1}
+
+signature reveals:
+  one secret leaf in each tree
+  + its authentication path up to that tree's root
+
+public key:
+  FORS_pk = H(root_0 || root_1 || ... || root_{k-1})
+```
+
 The idea is:
 
 - instead of one WOTS chain block, use several small trees;
@@ -605,10 +628,85 @@ The idea is:
 - reveal those leaf secrets and their auth paths;
 - compress the roots into one FORS public key.
 
-Security degrades gradually with repeated use because:
+Suppose one fixed FORS instance has:
+
+- `k` trees;
+- tree height `a`;
+- therefore `2^a` possible revealed leaves per tree;
+- and total digest/index space size `2^(k*a)`.
+
+If the same FORS instance is reused `r` times, then each signature reveals one leaf
+per tree. After `r` uses:
+
+- in each tree, at most `r` leaf indices have been exposed;
+- so the number of digest tuples that can be signed using only already exposed
+  leaves is at most `r^k`.
+
+That gives the simple combinatorial upper bound:
+
+```text
+signable_digest_fraction <= r^k / 2^(k*a) = (r / 2^a)^k
+```
+
+There is also a cleaner probabilistic view.
+
+For one tree, the probability that a fresh target index has already been exposed
+after `r` signatures is:
+
+```text
+p1(r) = 1 - (1 - 2^(-a))^r
+```
+
+Assuming the `k` tree indices behave independently, the probability that a fresh
+target digest is fully covered by already exposed leaves is:
+
+```text
+p_FORS(r) = [1 - (1 - 2^(-a))^r]^k
+```
+
+For the practically relevant regime `r << 2^a`, this simplifies to:
+
+```text
+p_FORS(r) ~= (r / 2^a)^k = 2^(-(k*a - k*log2(r)))
+```
+
+So the shape is:
+
+- not exponential in the number of reuses `r`;
+- polynomial in `r`, of degree `k`;
+- equivalently, the effective security drops by about `k * log2(r)` bits.
+
+This last form is often the easiest mental model:
+
+- every doubling of reuse costs about `k` bits of security;
+- the larger `k` is, the more sharply reuse hurts;
+- once `r` becomes comparable to `2^a`, the small-`r` approximation stops being
+  accurate and the curve bends toward saturation.
+
+For SHRINCS' current FORS parameters `k = 6`, `a = 22`, the small-`r`
+approximation gives:
+
+| Reuses of one FORS instance `r` | Approx. covered digest fraction | Approx. effective security |
+| --- | --- | --- |
+| `1` | `2^-132` | `132` bits |
+| `2` | `2^-126` | `126` bits |
+| `4` | `2^-120` | `120` bits |
+| `8` | `2^-114` | `114` bits |
+| `16` | `2^-108` | `108` bits |
+| `32` | `2^-102` | `102` bits |
+| `64` | `2^-96` | `96` bits |
+| `256` | `2^-84` | `84` bits |
+| `1024` | `2^-72` | `72` bits |
+
+So FORS security degrades gradually with repeated use because:
 
 - each signature reveals more secret leaves;
 - after enough signatures on the same FORS instance, the adversary accumulates too much information.
+
+This is only the trivial "already exposed leaves" attack on one reused FORS
+instance, not the full security analysis of a whole SPHINCS-like system. But it is
+the right first-order picture for why FORS is called few-time rather than one-time
+or many-time.
 
 So FORS is safe only if:
 
