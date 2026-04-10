@@ -19,6 +19,27 @@ The final output of the PoC should be:
 - one standard SHRINCS stateful signature;
 - verified by the existing verifier code.
 
+## Current Status
+
+Status legend used below:
+
+- `DONE`: implemented and validated in the current codebase;
+- `PARTIAL`: implemented in a cleartext simulator or only partly completed;
+- `OPEN`: not implemented yet.
+
+Important clarification:
+
+- there is **not yet a real malicious-secure PQ MPC backend** in this repo;
+- what exists today is:
+  - the refactored public/secret boundary,
+  - a disk-backed local 2-party simulator,
+  - persistent setup/signing state,
+  - commitment and transcript checks,
+  - and a narrow `secure_kernels` interface intended for a future real backend.
+
+So the project is past "just notes", but it is still **preparatory infrastructure plus
+cleartext-backed protocol simulation**, not full MPC.
+
 ## Scope And Non-Goals
 
 ### In scope
@@ -372,7 +393,7 @@ That is acceptable for this PoC, but it should be written down clearly.
 
 The goal is not a rewrite. The goal is to split the code at the right seam.
 
-### Refactor 1: split stateful signing into public and secret halves
+### Refactor 1: split stateful signing into public and secret halves `DONE`
 
 Refactor [`src/wots_c.cpp`](/home/user/shrincs-cpp/src/wots_c.cpp) so that:
 
@@ -384,7 +405,12 @@ Refactor [`src/wots_c.cpp`](/home/user/shrincs-cpp/src/wots_c.cpp) so that:
   - `ctr`,
   - the selected chain values.
 
-### Refactor 2: separate chain precomputation from signature assembly
+Current code:
+
+- `WOTS_C::wots_prepare_signature_inputs(...)`
+- `WOTS_C::wots_signature_from_parts(...)`
+
+### Refactor 2: separate chain precomputation from signature assembly `DONE`
 
 Add a public API such as:
 
@@ -395,7 +421,14 @@ and a secret/offline API such as:
 
 - `derive_stateful_chain_cache(...)`
 
-### Refactor 3: make UXMSS tree building accept public leaf material
+Current code:
+
+- `WOTS_C::wots_public_key_from_endpoints(...)`
+- `WOTS_C::wots_signature_from_parts(...)`
+- `WOTS_C::wots_chain_cache(...)`
+- `MPC::derive_stateful_setup_artifacts(...)`
+
+### Refactor 3: make UXMSS tree building accept public leaf material `DONE`
 
 Refactor [`src/uxmss.cpp`](/home/user/shrincs-cpp/src/uxmss.cpp) so that:
 
@@ -403,7 +436,12 @@ Refactor [`src/uxmss.cpp`](/home/user/shrincs-cpp/src/uxmss.cpp) so that:
 - auth paths can be precomputed and cached once;
 - online signing only looks up the correct cached auth path.
 
-### Refactor 4: make top stateless root derivation accept public leaf material
+Current code:
+
+- `UXMSS::uxmss_root_from_leaves(...)`
+- `UXMSS::uxmss_auth_path_from_leaves(...)`
+
+### Refactor 4: make top stateless root derivation accept public leaf material `DONE`
 
 Refactor [`src/xmss.cpp`](/home/user/shrincs-cpp/src/xmss.cpp) so that:
 
@@ -411,7 +449,12 @@ Refactor [`src/xmss.cpp`](/home/user/shrincs-cpp/src/xmss.cpp) so that:
   leaf keys;
 - no stateless-signing code is touched.
 
-### Refactor 5: add a stateful signing API from precomputed cache
+Current code:
+
+- `XMSS::xmss_root_from_leaves(...)`
+- `XMSS::xmss_auth_path_from_leaves(...)`
+
+### Refactor 5: add a stateful signing API from precomputed cache `DONE`
 
 Add a new internal path in [`src/shrincs.cpp`](/home/user/shrincs-cpp/src/shrincs.cpp):
 
@@ -431,6 +474,10 @@ Output:
 - one standard stateful signature byte string.
 
 This API is the bridge from MPC to normal SHRINCS.
+
+Current code:
+
+- `SHRINCS::shrincs_sign_stateful_from_precomputed(...)`
 
 ## Concrete Setup Protocol
 
@@ -680,7 +727,7 @@ tests/
 
 The project should be built in phases with explicit decision gates.
 
-### Phase 0: Freeze The Exact Target
+### Phase 0: Freeze The Exact Target `PARTIAL`
 
 Deliverables:
 
@@ -693,11 +740,19 @@ Deliverables:
   - one UXMSS auth path
   - one full stateful signature
 
+Current status:
+
+- `DONE`: `SHRINCS_L` chosen for the current work;
+- `DONE`: current repo `prf_msg` semantics explicitly frozen for the PoC;
+- `DONE`: the local simulator path constrains messages to 32 bytes;
+- `PARTIAL`: direct comparison tests exist for `prf_msg`, stateful setup artifacts,
+  auth paths, and full signatures, but this is not yet a standalone golden-vector set.
+
 Decision gate:
 
 - if the code/spec mismatch is uncomfortable, resolve it **before** MPC.
 
-### Phase 1: Refactor The Current Code For MPC Boundaries
+### Phase 1: Refactor The Current Code For MPC Boundaries `DONE`
 
 Deliverables:
 
@@ -713,7 +768,11 @@ Decision gate:
 - if the refactor cannot produce a clean "from-cache" stateful signer, stop and
   fix the layering before touching MPC.
 
-### Phase 2: Single-Machine Two-Party Simulator
+Current status:
+
+- completed and validated by remote tests on `shrinks-dev`.
+
+### Phase 2: Single-Machine Two-Party Simulator `DONE`
 
 Deliverables:
 
@@ -722,11 +781,18 @@ Deliverables:
 - deterministic setup/signing transcript format;
 - persistent state-log format.
 
+Current status:
+
+- `DONE`: `bin/mpc_simulator` supports `setup` and `sign`;
+- `DONE`: XOR-share utilities are implemented in the cleartext simulator backend;
+- `DONE`: deterministic transcript hashing is implemented;
+- `DONE`: persistent state-log format is implemented and tested.
+
 Decision gate:
 
 - local dual-process replay must be deterministic.
 
-### Phase 3: Implement The Online Secret Kernel First
+### Phase 3: Implement The Online Secret Kernel First `PARTIAL`
 
 Deliverables:
 
@@ -743,7 +809,15 @@ Decision gate:
 
 - if online `prf_msg` is already too slow, the backend choice is wrong.
 
-### Phase 4: Implement Stateful Chain Precomputation
+Current status:
+
+- `DONE`: the `secure_kernels` seam exists;
+- `DONE`: cleartext `secure_prf_msg(...)` oracle exists behind that seam;
+- `DONE`: direct comparison test against cleartext `prf_msg` exists;
+- `OPEN`: no malicious 2PC backend yet;
+- `OPEN`: no networked benchmark yet.
+
+### Phase 4: Implement Stateful Chain Precomputation `PARTIAL`
 
 Deliverables:
 
@@ -758,7 +832,15 @@ Decision gate:
 - cache generation must reproduce the same public stateful root as cleartext
   setup.
 
-### Phase 5: Implement Dealerless Full Setup
+Current status:
+
+- `DONE`: cleartext stateful chain-cache generation exists;
+- `DONE`: persistent cache/share format exists for the simulator;
+- `DONE`: public reconstruction of WOTS leaves and UXMSS auth paths exists;
+- `DONE`: cache-entry commitment verification exists for released chain values;
+- `OPEN`: no real secure offline chain-generation backend yet.
+
+### Phase 5: Implement Dealerless Full Setup `PARTIAL`
 
 Deliverables:
 
@@ -777,7 +859,16 @@ Decision gate:
 - full dealerless setup on `SHRINCS_L` must be benchmarked against the
   1-minute target.
 
-### Phase 6: Implement End-to-End Stateful Signing
+Current status:
+
+- `DONE`: dealerless commit/open and XOR combination are implemented in the simulator;
+- `DONE`: stateful cache generation, top stateless root generation, and final `PK.root`
+  assembly are implemented in the simulator path;
+- `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
+- `OPEN`: this is still cleartext-backed, not real MPC;
+- `OPEN`: no serious setup benchmark against the 1-minute target yet.
+
+### Phase 6: Implement End-to-End Stateful Signing `PARTIAL`
 
 Deliverables:
 
@@ -792,7 +883,14 @@ Decision gate:
 
 - one end-to-end signature must succeed with no code-path special cases.
 
-### Phase 7: Malicious-Fault Hardening
+Current status:
+
+- `DONE`: end-to-end signing works through the local simulator and CLI;
+- `DONE`: `reserve q`, transcript binding, chain-value reconstruction, signature assembly,
+  and verification are implemented;
+- `OPEN`: online `R` still comes from the cleartext simulator backend, not real MPC.
+
+### Phase 7: Malicious-Fault Hardening `PARTIAL`
 
 Deliverables:
 
@@ -806,7 +904,15 @@ Decision gate:
 
 - cheating must cause abort, not silent signature corruption.
 
-### Phase 8: Performance Pass
+Current status:
+
+- `DONE`: cache-commitment verification for released chain values;
+- `DONE`: transcript binding in the state log;
+- `DONE`: burn/consume log transitions;
+- `PARTIAL`: tampering tests exist for commitments and transcript binding;
+- `OPEN`: broader stale-session, rollback/replay, and wrong-share fault coverage is incomplete.
+
+### Phase 8: Performance Pass `OPEN`
 
 Deliverables:
 
@@ -826,7 +932,7 @@ Decision gate:
 - if even `SHRINCS_L` setup is far above target, reevaluate backend before any
   further feature work.
 
-### Phase 9: Nix Packaging And Developer UX
+### Phase 9: Nix Packaging And Developer UX `PARTIAL`
 
 Deliverables:
 
@@ -836,6 +942,13 @@ Deliverables:
   - setup
   - sign
 - CI job for local two-party simulation.
+
+Current status:
+
+- `DONE`: `flake.nix`;
+- `DONE`: remote helper scripts for sync/test on `shrinks-dev`;
+- `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
+- `OPEN`: no CI job yet.
 
 ## Performance Targets
 
