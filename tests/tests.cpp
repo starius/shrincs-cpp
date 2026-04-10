@@ -373,6 +373,40 @@ TEST(MPCProtocolTest, SigningTranscriptHashIsDeterministicAndBound) {
     EXPECT_EQ(MPC::bytes_to_hex(decoded.data(), decoded.size()), h1);
 }
 
+TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
+    MPC::DealerlessSeedShares lhs{};
+    MPC::DealerlessSeedShares rhs{};
+    for (size_t i = 0; i < N; i++) {
+        lhs.seed_share[i] = static_cast<unsigned char>(i);
+        lhs.prf_share[i] = static_cast<unsigned char>(0x30 + i);
+        lhs.pk_seed_share[i] = static_cast<unsigned char>(0x60 + i);
+        rhs.seed_share[i] = static_cast<unsigned char>(0x80 + i);
+        rhs.prf_share[i] = static_cast<unsigned char>(0xA0 + i);
+        rhs.pk_seed_share[i] = static_cast<unsigned char>(0xC0 + i);
+    }
+
+    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    std::array<unsigned char, N> opt_rand;
+    memcpy(opt_rand.data(), combined.pk_seed.data(), N);
+
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x35);
+    std::array<unsigned char, R_LEN> expected;
+    prf_msg(
+        combined.sk_prf.data(),
+        combined.pk_seed.data(),
+        opt_rand.data(),
+        message.data(),
+        message.size(),
+        false,
+        0,
+        R_LEN,
+        expected.data());
+
+    MPC::CleartextSimulatorKernels kernels;
+    auto actual = kernels.secure_prf_msg(lhs, rhs, combined.pk_seed.data(), message);
+    EXPECT_EQ(actual, expected);
+}
+
 TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {
     PublicKey pk = PublicKey();
     SecretKey sk = SecretKey();

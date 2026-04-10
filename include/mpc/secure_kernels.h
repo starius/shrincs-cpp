@@ -1,0 +1,46 @@
+#ifndef MPC_SECURE_KERNELS_H
+#define MPC_SECURE_KERNELS_H
+
+#include <array>
+#include <vector>
+
+#include "mpc/protocol.h"
+
+namespace MPC
+{
+    class SecureKernels
+    {
+        public:
+            virtual ~SecureKernels() = default;
+
+            virtual DealerlessSeedShares sample_seed_shares() = 0;
+            virtual void split_stateful_chain_cache(
+                const std::vector<unsigned char>& clear_cache,
+                std::vector<unsigned char>& share0,
+                std::vector<unsigned char>& share1) = 0;
+            virtual std::array<unsigned char, R_LEN> secure_prf_msg(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs,
+                const unsigned char* pk_seed,
+                const std::vector<unsigned char>& message) = 0;
+    };
+
+    class CleartextSimulatorKernels : public SecureKernels
+    {
+        public:
+            DealerlessSeedShares sample_seed_shares() override;
+            void split_stateful_chain_cache(
+                const std::vector<unsigned char>& clear_cache,
+                std::vector<unsigned char>& share0,
+                std::vector<unsigned char>& share1) override;
+            std::array<unsigned char, R_LEN> secure_prf_msg(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs,
+                const unsigned char* pk_seed,
+                const std::vector<unsigned char>& message) override;
+    };
+
+    SecureKernels& default_secure_kernels();
+}
+
+#endif

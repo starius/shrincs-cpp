@@ -21,18 +21,6 @@ namespace MPC
             }
         }
 
-        void split_secret_xor(const std::vector<unsigned char>& secret, std::vector<unsigned char>& share0, std::vector<unsigned char>& share1)
-        {
-            share0.resize(secret.size());
-            share1.resize(secret.size());
-
-            SHRINCS::generate_random_bytes(share0.data(), share0.size());
-            for (size_t i = 0; i < secret.size(); i++)
-            {
-                share1[i] = share0[i] ^ secret[i];
-            }
-        }
-
         void ensure_empty_store(const std::string& path)
         {
             StatefulSigningStore store(path);
@@ -58,7 +46,7 @@ namespace MPC
         }
     }
 
-    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path)
+    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels)
     {
         ensure_empty_store(party0_log_path);
         ensure_empty_store(party1_log_path);
@@ -67,8 +55,8 @@ namespace MPC
         setup.party0.state_log_path = party0_log_path;
         setup.party1.state_log_path = party1_log_path;
 
-        setup.party0.seed_shares = sample_dealerless_seed_shares();
-        setup.party1.seed_shares = sample_dealerless_seed_shares();
+        setup.party0.seed_shares = kernels.sample_seed_shares();
+        setup.party1.seed_shares = kernels.sample_seed_shares();
 
         auto commitment0 = commit_dealerless_seed_shares(setup.party0.seed_shares);
         auto commitment1 = commit_dealerless_seed_shares(setup.party1.seed_shares);
@@ -77,7 +65,7 @@ namespace MPC
 
         auto combined = combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
         setup.public_artifacts = derive_stateful_setup_artifacts(combined.sk_seed.data(), combined.pk_seed.data());
-        split_secret_xor(
+        kernels.split_stateful_chain_cache(
             setup.public_artifacts.stateful_chain_cache,
             setup.party0.stateful_chain_cache_share,
             setup.party1.stateful_chain_cache_share);
@@ -85,7 +73,12 @@ namespace MPC
         return setup;
     }
 
-    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid)
+    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path)
+    {
+        return simulate_local_setup(party0_log_path, party1_log_path, default_secure_kernels());
+    }
+
+    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid, SecureKernels& kernels)
     {
         if (message.size() != 32)
         {
@@ -113,20 +106,8 @@ namespace MPC
 
         try
         {
-            auto combined = combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
-
-            std::array<unsigned char, N> opt_rand;
-            memcpy(opt_rand.data(), setup.public_artifacts.pk.seed.data(), N);
-            prf_msg(
-                combined.sk_prf.data(),
-                setup.public_artifacts.pk.seed.data(),
-                opt_rand.data(),
-                message.data(),
-                message.size(),
-                false,
-                0,
-                R_LEN,
-                result.r.data());
+            auto r = kernels.secure_prf_msg(setup.party0.seed_shares, setup.party1.seed_shares, setup.public_artifacts.pk.seed.data(), message);
+            result.r = r;
 
             std::array<unsigned char, 32> adrs{};
             SHA256_CTX hash_ctx;
@@ -214,5 +195,10 @@ namespace MPC
             burn_if_reserved(store1, sid);
             throw;
         }
+    }
+
+    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid)
+    {
+        return simulate_local_stateful_sign(setup, message, sid, default_secure_kernels());
     }
 }

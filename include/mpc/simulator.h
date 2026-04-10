@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "mpc/protocol.h"
+#include "mpc/secure_kernels.h"
 #include "mpc/stateful_setup.h"
 
 namespace MPC
@@ -35,7 +36,9 @@ namespace MPC
         std::string transcript_hash;
     };
 
+    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels);
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path);
+    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid, SecureKernels& kernels);
     LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid);
 }
 
