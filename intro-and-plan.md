@@ -675,6 +675,42 @@ recovery mode:
   state lost      -> use FORS + hypertree path
 ```
 
+More detailed stateless signing flow:
+
+```text
+user message m
+     |
+     v
+PRF_msg_ctr / randomness search
+     |
+     v
+R
+     |
+     v
+H_msg_fors(R, m)
+     |
+     +--> FORS indices
+     +--> hypertree indices (tree_idx, leaf_idx)
+     |
+     v
+FORS+C signature
+     |
+     v
+FORS public key
+     |
+     v
+XMSS layer 0 signature + auth path
+     |
+     v
+layer-0 root
+     |
+     v
+XMSS layer 1 signature + auth path
+     |
+     v
+PK.sl
+```
+
 ### 21. What The Address Structure `ADRS` Really Does
 
 In SHRINCS, almost every hash call carries an address.
@@ -1056,6 +1092,34 @@ Operationally, a threshold stateful signer can still feel FROST-like:
 5. coordinator reconstructs the standard signature.
 
 That is the closest realistic analogue to FROST for current SHRINCS.
+
+ASCII picture:
+
+```text
+threshold-stateful signing flow
+
+message m
+   |
+   v
+reserve next q  ------------------------------+
+   |                                          |
+   v                                          |
+threshold PRF_msg ------------------> R       |
+   |                                          |
+   +-------------------------------> everyone computes:
+                                      H_msg(R, m)
+                                      H_grind(..., ctr)
+                                      chosen WOTS positions
+                                               |
+                                               v
+                               release precomputed shares for (q, positions)
+                                               |
+                                               v
+                                reconstruct WOTS+C signature + UXMSS auth path
+                                               |
+                                               v
+                                  standard SHRINCS stateful signature
+```
 
 ## B. Practical but Less Attractive Baseline: Dealer / CRV Style Stateful Thresholding
 
