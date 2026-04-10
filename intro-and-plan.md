@@ -916,19 +916,19 @@ My current view is:
 
 ## Inputs Reviewed
 
-- Local paper: [`2203.pdf`](/home/user/shrincs-cpp/2203.pdf)
+- Paper: [`2203.pdf`](https://github.com/BlockstreamResearch/shrincs-cpp/blob/a5baf3d30352755057e6a30f2bd2bc13adc43070/2203.pdf)
   - "Hash-based Signature Schemes for Bitcoin", Revision `2025-12-05`
-- Local paper: [`2290.pdf`](/home/user/shrincs-cpp/2290.pdf)
+- Paper: [`2290.pdf`](https://github.com/BlockstreamResearch/shrincs-cpp/blob/a5baf3d30352755057e6a30f2bd2bc13adc43070/2290.pdf)
   - "Towards Practical Multi-Party Hash Chains using Arithmetization-Oriented Primitives"
-- Local spec:
-  - [`main.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/main.tex)
-  - [`content/5-functions-and-addresses.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/content/5-functions-and-addresses.tex)
-  - [`content/6-wots+c.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/content/6-wots+c.tex)
-  - [`content/8-uxmss.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/content/8-uxmss.tex)
-  - [`content/9-fors.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/content/9-fors.tex)
-  - [`content/10-shrincs.tex`](/home/user/shrincs-simplicity-verifier/docs/shrincs_spec/content/10-shrincs.tex)
+- Spec:
+  - [`main.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/main.tex)
+  - [`content/5-functions-and-addresses.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/content/5-functions-and-addresses.tex)
+  - [`content/6-wots+c.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/content/6-wots%2Bc.tex)
+  - [`content/8-uxmss.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/content/8-uxmss.tex)
+  - [`content/9-fors.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/content/9-fors.tex)
+  - [`content/10-shrincs.tex`](https://github.com/BlockstreamResearch/shrincs-simplicity-verifier/blob/03907616cd55eda3a470449395d416933e481d5b/docs/shrincs_spec/content/10-shrincs.tex)
 - MPC landscape list:
-  - [`/home/user/awesome-mpc/readme.md`](/home/user/awesome-mpc/readme.md)
+  - [`awesome-mpc/readme.md`](https://github.com/rdragos/awesome-mpc/blob/18b3f86ef3b1f869289ec464446f40c79ae0e64f/readme.md)
 - Additional web references:
   - Distributed and Threshold Hash-Based Signatures: https://eprint.iacr.org/2022/241.pdf
   - Hash-Based Multi-Signatures for Post-Quantum Ethereum: https://eprint.iacr.org/2025/055.pdf
@@ -1827,7 +1827,7 @@ I do **not** know a source claiming the exact simple chain-partition idea as a s
 
 The closest things I found are:
 
-- [`2203.pdf`](/home/user/shrincs-cpp/2203.pdf), Section 15.1:
+- [`2203.pdf`](https://github.com/BlockstreamResearch/shrincs-cpp/blob/a5baf3d30352755057e6a30f2bd2bc13adc43070/2203.pdf), Section 15.1:
   - "Multi-Signatures via Multi-OTS/FTS"
   - each user has its own WOTS / FTS material and the results are combined at a higher level;
   - this is closer to "everyone has their own OTS contribution" than to splitting one WOTS across owners.
