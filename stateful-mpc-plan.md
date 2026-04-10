@@ -29,7 +29,9 @@ Status legend used below:
 
 Important clarification:
 
-- there is **not yet a real malicious-secure PQ MPC backend** in this repo;
+- there is now a **first real malicious-secure PQ backend for the online
+  stateful `prf_msg` kernel**, but it currently lives in an optional
+  `libOTe`-backed tool target, not yet behind the default repo backend seam;
 - what exists today is:
   - the refactored public/secret boundary,
   - a disk-backed local 2-party simulator,
@@ -40,11 +42,17 @@ Important clarification:
     and `libOTe`,
   - a standalone remote OT smoke test proving that the current
     `libOTe` `MR_KYBER + KOS` stack builds, links, and runs from this repo,
-  - and an explicit fixed-layout helper for the current stateful `prf_msg`
-    kernel.
+  - an explicit fixed-layout helper for the current stateful `prf_msg`
+    kernel,
+  - a standalone malicious `SilentOtTriple` + `MR_KYBER` GMW implementation of
+    the current stateful `prf_msg`,
+  - and a remote end-to-end stateful-sign smoke using that real online backend.
 
-So the project is past "just notes", but it is still **preparatory infrastructure plus
-cleartext-backed protocol simulation**, not full MPC.
+So the project is past "just notes", but it is still **partial MPC**:
+
+- real online MPC exists for `prf_msg`;
+- setup, chain-cache generation, and the default repo simulator path are still
+  mostly cleartext-backed.
 
 ## Progress Summary
 
@@ -58,7 +66,7 @@ As of 2026-04-10, the implementation status is:
 - `PARTIAL`: Phase 5 dealerless setup flow in cleartext-backed form;
 - `PARTIAL`: Phase 6 end-to-end stateful signing in simulator form;
 - `PARTIAL`: Phase 7 malicious-fault hardening;
-- `OPEN`: Phase 8 performance work;
+- `PARTIAL`: Phase 8 performance work;
 - `PARTIAL`: Phase 9 developer tooling / nix support.
 
 The most important delivered items since the earlier plan draft are:
@@ -66,21 +74,26 @@ The most important delivered items since the earlier plan draft are:
 - validated remote `libOTe` `MR_KYBER + KOS` OT smoke testing;
 - pinned local dependency source management and remote bootstrap scripts;
 - explicit decomposition of the current stateful `prf_msg` call into a fixed
-  two-block SHA-256 kernel.
+  two-block SHA-256 kernel;
+- a standalone malicious `secure_prf_msg(...)` backend based on
+  `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
+- a remote end-to-end stateful-sign smoke using that real online backend.
 
 ## Immediate Next Steps
 
 The next concrete implementation steps are:
 
-1. prototype the first real `secure_prf_msg(...)` backend behind
-   `secure_kernels`;
-2. use the fixed two-block `prf_msg` helper as the exact online-kernel
-   boundary;
-3. choose the first secure evaluation path:
-   - fixed SHA-256 circuit evaluation, or
-   - a `libOTe`-based triple / GMW-style path;
-4. add real-kernel benchmarking and broader stale-session / replay / wrong-share
-   fault tests once that backend exists.
+1. move the standalone malicious `secure_prf_msg(...)` backend behind the main
+   `secure_kernels` seam instead of keeping it only in the optional libOTe
+   target;
+2. add dedicated benchmark runs for:
+   - standalone `prf_msg`,
+   - end-to-end setup,
+   - end-to-end one-signature stateful signing;
+3. add broader stale-session / replay / wrong-share fault tests around the real
+   backend path;
+4. decide whether the next real-MPC branch should stop after hardening the
+   online kernel or continue into offline chain-cache generation.
 
 ## Scope And Non-Goals
 
@@ -865,9 +878,15 @@ Current status:
   code into one partly-secret block and one fully public block;
 - `DONE`: a standalone remote OT smoke test validates `libOTe`
   `MR_KYBER + KOS` as a reproducible malicious/PQ OT substrate on `shrinks-dev`;
-- `OPEN`: no malicious 2PC backend yet;
-- `OPEN`: no secure `prf_msg` protocol is implemented on top of that OT substrate yet;
-- `OPEN`: no networked benchmark yet.
+- `DONE`: a standalone malicious 2PC `secure_prf_msg(...)` backend now exists
+  in the optional libOTe target;
+- `DONE`: that backend uses real `DefaultBaseOT`/`MR_KYBER` seeding plus
+  malicious `SilentOtTriple` expansion;
+- `DONE`: remote standalone validation succeeded with
+  `prf_msg=ok` and about `401 ms` total latency on `shrinks-dev`;
+- `OPEN`: the real backend is not yet wired behind the default `secure_kernels`
+  implementation used by the main simulator CLI;
+- `OPEN`: no multi-host/LAN benchmark yet.
 
 ### Phase 4: Implement Stateful Chain Precomputation `PARTIAL`
 
@@ -940,7 +959,10 @@ Current status:
 - `DONE`: end-to-end signing works through the local simulator and CLI;
 - `DONE`: `reserve q`, transcript binding, chain-value reconstruction, signature assembly,
   and verification are implemented;
-- `OPEN`: online `R` still comes from the cleartext simulator backend, not real MPC.
+- `DONE`: an optional remote libOTe target now completes a full simulator-backed
+  stateful sign with the real online `R` backend and produces a standard
+  SHRINCS signature;
+- `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `PARTIAL`
 
@@ -964,7 +986,7 @@ Current status:
 - `PARTIAL`: tampering tests exist for commitments and transcript binding;
 - `OPEN`: broader stale-session, rollback/replay, and wrong-share fault coverage is incomplete.
 
-### Phase 8: Performance Pass `OPEN`
+### Phase 8: Performance Pass `PARTIAL`
 
 Deliverables:
 
@@ -983,6 +1005,16 @@ Decision gate:
 - if online public grinding dominates, benchmark `SHRINCS_B`;
 - if even `SHRINCS_L` setup is far above target, reevaluate backend before any
   further feature work.
+
+Current status:
+
+- `DONE`: remote timing now exists for the standalone real `secure_prf_msg`
+  backend on `shrinks-dev`:
+  - about `400 ms` triple generation plus about `0-1 ms` circuit evaluation for
+    one 32-byte stateful `prf_msg`;
+- `OPEN`: there is still no serious setup benchmark against the one-minute
+  target;
+- `OPEN`: there is still no multi-host/LAN benchmark or network-volume report.
 
 ### Phase 9: Nix Packaging And Developer UX `PARTIAL`
 

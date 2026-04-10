@@ -11,9 +11,9 @@ The work completed so far is for the **stateful SHRINCS path** only, with a
 first-proof-of-concept focus on **2-of-2**, **dealerless**, **malicious
 security with abort**, and **post-quantum-secure OT/base-OT assumptions**.
 
-The repository does **not** yet contain a real malicious-secure MPC signing
-backend. What exists today is the engineering foundation needed to reach that
-point.
+The repository now contains a **first real malicious-secure MPC backend for the
+online stateful `prf_msg` kernel**, but it is still an optional libOTe-backed
+tool target rather than the default repo backend.
 
 ## Delivered Items
 
@@ -149,6 +149,40 @@ Meaning:
 - the first real online secret kernel is narrower than a generic variable-length
   hash evaluation problem.
 
+### 9. First real malicious `secure_prf_msg(...)` backend spike
+
+Delivered:
+
+- optional `tools/mpc_prf_msg_gmw` target;
+- malicious `SilentOtTriple` + `MR_KYBER` + fixed SHA-256 GMW evaluation for
+  the current stateful `prf_msg`;
+- remote helper path via `tools/remote-prf-gmw-smoke.sh`;
+- argument forwarding so the same remote target can run:
+  - standalone `prf_msg` smoke,
+  - full simulator-backed stateful signing.
+
+Meaning:
+
+- the repo no longer has only a cleartext backend plan for online `R`;
+- there is now a real malicious/PQ-backed implementation of the online secret
+  kernel.
+
+### 10. Remote end-to-end stateful-sign smoke with the real online backend
+
+Delivered:
+
+- the optional libOTe tool can instantiate a `SecureKernels`-compatible
+  backend locally and feed it into the existing simulator flow;
+- remote stateful-sign smoke now succeeds end to end with the real online
+  `prf_msg` backend.
+
+Meaning:
+
+- the current simulator layering was sufficient to exercise a standard
+  SHRINCS stateful signature with a real malicious online kernel;
+- the remaining work is packaging, hardening, and extending real MPC beyond the
+  online `R` computation.
+
 ## Validation Completed
 
 ### Remote MPC test slices passed
@@ -167,6 +201,27 @@ Validated on `shrinks-dev`:
 - `base_ot=ok`
 - `kos_ot=ok`
 
+### Remote real-backend `prf_msg` smoke passed
+
+Validated on `shrinks-dev`:
+
+- `triple_security=malicious`
+- `base_ot=MR_KYBER`
+- `backend=SilentOtTriple_GMW`
+- `prf_msg=ok`
+- about `400 ms` total latency in the current single-machine remote setup
+
+### Remote end-to-end stateful-sign smoke passed
+
+Validated on `shrinks-dev`:
+
+- one standard stateful signature was produced through the existing simulator
+  flow with the real online backend;
+- the output included:
+  - `q=1`
+  - transcript hash
+  - standard serialized signature bytes.
+
 ## Main Conclusions
 
 ### 1. The project is past "notes only"
@@ -174,17 +229,16 @@ Validated on `shrinks-dev`:
 The repo now contains real protocol/state/tooling code, not just planning
 documents.
 
-### 2. The project is still not real MPC yet
+### 2. The repo now has a real online MPC kernel, but it is not yet the default path
 
-There is still **no** malicious-secure online signing backend in the repo.
-The current secure path is:
+There is now a real malicious-secure online backend for `secure_prf_msg(...)`,
+validated remotely and exercised through an end-to-end stateful-sign smoke.
 
-- cleartext-backed simulator,
-- plus validated OT substrate,
-- plus extracted kernel layout.
+What is still missing is:
 
-That is serious progress, but it is still preparatory infrastructure rather than
-the final backend.
+- moving that backend behind the main `secure_kernels` seam used by the default
+  simulator CLI;
+- extending real MPC beyond online `R` to the offline chain/cache path.
 
 ### 3. `libOTe` `MR_KYBER + KOS` is the correct first backend spike
 
@@ -196,32 +250,37 @@ Current conclusion:
 - it builds and runs cleanly enough to justify using it for the first real
   `secure_prf_msg(...)` attempt.
 
-### 4. The first real backend target should be `secure_prf_msg(...)`
+### 4. The first real backend target was correctly chosen as `secure_prf_msg(...)`
 
 Reason:
 
 - it is the only online secret kernel needed for stateful signing;
 - it is much smaller than the offline chain-generation problem;
-- it now has a concrete fixed-layout decomposition in code.
+- it had a concrete fixed-layout decomposition in code;
+- and it has now been validated with a real malicious/PQ backend.
 
-### 5. The current `prf_msg` shape may favor a smaller custom protocol
+### 5. The current `prf_msg` shape does favor a small custom protocol
 
 Because the stateful path reduces to a fixed two-block SHA-256 layout, the next
 backend step should be chosen with that exact structure in mind.
 
-The real design choice now is between:
+The current implemented answer is:
 
-- a small fixed garbled-circuit style evaluation;
-- a binary-GMW / triple-based path;
-- or another small custom 2PC construction.
+- a binary-GMW / Beaver-triple style evaluation built from
+  `SilentOtTriple`.
+
+What remains open is whether that should stay the long-term path after
+benchmarking and hardening, or whether it should later be replaced by a
+different fixed-circuit backend.
 
 ## What Is Still Missing
 
 Not delivered yet:
 
-- a real malicious-secure `secure_prf_msg(...)` backend;
 - a real secure offline chain-generation backend;
-- networked benchmark numbers for the real MPC kernels;
+- the real backend behind the default `secure_kernels` implementation;
+- networked benchmark numbers for the real MPC kernels beyond the current
+  single-machine remote timings;
 - broader malicious-fault coverage beyond the current simulator/log/commitment
   checks;
 - CI coverage for the remote-heavy workflow.
@@ -230,12 +289,11 @@ Not delivered yet:
 
 The next implementation step should be:
 
-1. design and prototype the first real `secure_prf_msg(...)` backend behind
-   `SecureKernels`;
-2. use the fixed two-block `prf_msg` helper as the concrete kernel boundary;
-3. decide whether to base that implementation on:
-   - fixed SHA-256 circuit evaluation, or
-   - `libOTe` triple/GMW-style evaluation.
+1. move the optional libOTe `secure_prf_msg(...)` backend behind the main
+   `SecureKernels` seam;
+2. add broader benchmarking and malicious-fault coverage for that real backend;
+3. decide whether the next real-MPC branch should extend into offline
+   chain-cache generation or pause for hardening/performance work first.
 
 ## Key Recent Commits
 
@@ -253,8 +311,9 @@ The current repository state is:
 - persistent protocol/state layer implemented;
 - remote dependency/bootstrap path implemented;
 - malicious/PQ OT substrate validated;
-- first real online secret kernel narrowed to a concrete fixed SHA-256 layout.
+- first real online secret kernel implemented and remotely validated;
+- end-to-end stateful-sign smoke completed with that real online backend.
 
-The main blocker now is no longer uncertainty about architecture or
-dependencies. The blocker is implementing the first real malicious-secure
-`secure_prf_msg(...)` backend.
+The main blocker now is no longer the online kernel. The blocker is moving that
+backend into the main seam, hardening it, and deciding how much of the offline
+setup/cache path should become real MPC next.
