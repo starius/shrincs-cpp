@@ -235,6 +235,32 @@ Follow-up:
 - reuse the same dependency/bootstrap path when the first `libOTe`-backed
   `secure_prf_msg(...)` backend starts.
 
+### 14. Treat stateful `prf_msg` as a fixed two-block SHA-256 kernel
+
+Decision:
+
+- decompose the current stateful `prf_msg(...)` call shape as:
+  - block 0: `sk_prf[16] || pk_seed[16] || opt_rand[16] || message[0..15]`
+  - block 1: `message[16..31] || counter_be(0) || padding || bitlength`
+- and capture that layout explicitly in code before implementing the real
+  backend.
+
+Reason:
+
+- for the current stateful path, `message` is fixed at 32 bytes and
+  `opt_rand == pk_seed`, so the online kernel is much narrower than a generic
+  variable-length hash;
+- only the first 16 bytes of block 0 are secret, while block 1 is fully public;
+- this sharply narrows the circuit/backend design space for the first real
+  `secure_prf_msg(...)` attempt.
+
+Follow-up:
+
+- use the layout helper as the basis for deciding whether the first real
+  backend should:
+  - evaluate a fixed SHA-256 compression circuit,
+  - or split the protocol further around the public second block.
+
 ## Next Implementation Steps
 
 1. Start the first real `secure_prf_msg(...)` backend design behind
@@ -243,6 +269,8 @@ Follow-up:
    - garbled circuit,
    - binary GMW,
    - or another small custom 2PC construction.
+   The new stateful block-layout helper should be the starting point for that
+   choice.
 3. Add a local two-party `libOTe` harness that can drive the future backend from
    one process before introducing multi-process transport complexity.
 4. Add malicious-fault tests for stale transcript hashes and log mismatch cases
