@@ -714,6 +714,254 @@ So my careful conclusion is:
 - **removing FORS is good if the scheme becomes more stateful;**
 - **removing FORS is bad if you still want the same kind of stateless backup path.**
 
+## Assessment of Signer-Partitioned WOTS Chains
+
+This section assesses the idea:
+
+- partition the WOTS chains across multiple signers;
+- each signer contributes the end-of-chain values for the chains it owns during key generation;
+- the combined endpoints form one standard WOTS public key;
+- during signing, each signer reveals the signature values only for the chains it owns.
+
+I will call this idea **signer-partitioned WOTS chains**.
+
+### Formalization Of The Idea
+
+Suppose a WOTS-style key has `l` chains.
+
+Assign each chain index `j in [0, l-1]` to some signer `owner(j)`.
+
+For chain `j`:
+
+- the owner samples the chain start `x_j`;
+- the owner computes the chain endpoint `y_j = chain(x_j, 0, w-1)`.
+
+Then:
+
+- the public key is constructed exactly as in standard WOTS from the vector of endpoints `(y_0, ..., y_{l-1})`;
+- to sign a digit vector `a = (a_0, ..., a_{l-1})`, the owner of chain `j` publishes:
+  - `z_j = chain(x_j, 0, a_j)`;
+- the combined signature is the vector `(z_0, ..., z_{l-1})` together with the usual randomness / counter fields.
+
+So the proposal keeps the **standard verifier format** at the WOTS layer.
+
+### First Reaction
+
+At first glance this looks attractive because:
+
+- no garbled circuits;
+- no MPC for chain evaluation;
+- standard public key and standard signature shape;
+- natural `n-of-n` coordination story.
+
+Correctness is not the problem. Correctness is fine.
+
+The problem is **unforgeability under partial corruption**.
+
+### Correctness
+
+If all signers cooperate honestly:
+
+- key generation works;
+- the verifier reconstructs the same WOTS public key as in the single-signer case;
+- the combined signature verifies exactly as a standard WOTS / WOTS+C signature.
+
+So as a pure cooperative signing procedure, the idea works.
+
+### Why The Naive `n-of-n` Security Fails
+
+The security issue is simple:
+
+- a signer who owns a chain knows the full secret for that chain;
+- after one honest signature is seen, an adversary can hash **forward** on any honest-revealed chain value;
+- and on any corrupted-owned chain, the adversary can sign **arbitrarily**, because it knows the chain start.
+
+That means the checksum / constant-sum mechanism only helps if the attacker is forced to go backwards on at least one chain it does **not** control.
+
+In the signer-partitioned construction, that is generally false.
+
+### Explicit Attack On WOTS+C
+
+Let:
+
+- `H` be the set of chains owned by honest signers;
+- `C` be the set of chains owned by corrupted signers.
+
+Assume the adversary sees one valid signature on digit vector `a = (a_j)_j`, where:
+
+- each `a_j` is in `[0, w-1]`;
+- `sum_j a_j = S_wn`.
+
+To forge a second signature, the adversary wants another vector `b != a` such that:
+
+- `sum_j b_j = S_wn`;
+- for every honest-owned chain `j in H`, we have `b_j >= a_j`;
+- for corrupted-owned chains `j in C`, the adversary can output any valid `b_j` because it knows the chain starts.
+
+If those conditions hold, then:
+
+- on honest chains, the adversary just hashes the observed `z_j` forward from `a_j` to `b_j`;
+- on corrupted chains, it computes the signature values from scratch.
+
+So the attack succeeds whenever there is:
+
+- at least one honest-owned chain with headroom:
+  - `a_j < w-1` for some `j in H`;
+- and at least one corrupted-owned chain with positive mass:
+  - `a_j > 0` for some `j in C`.
+
+Then the adversary can simply choose:
+
+- increase one honest-owned digit by `1`;
+- decrease one corrupted-owned digit by `1`;
+- keep all other digits unchanged.
+
+The new vector still satisfies the same constant-sum condition.
+
+This already breaks the intended `n-of-n` security model.
+
+### Why This Is Not A Corner Case
+
+The above failure is not pathological.
+
+For ordinary WOTS+C parameters, after one random valid signature:
+
+- some corrupted-owned chains will almost certainly have positive digit values;
+- some honest-owned chains will almost certainly have room to increase.
+
+So the attacker usually gets a forgery after seeing **one** honest signature.
+
+The only cases where the attack fails are degenerate states such as:
+
+- every honest-owned chain is already at `w-1`, or
+- every corrupted-owned chain is already at `0`.
+
+Those are not stable security barriers.
+
+### Intuition In One Sentence
+
+WOTS+C's constant-sum trick guarantees that **some chain somewhere** must go backwards for a forgery.
+
+It does **not** guarantee that the backwards step lands in a chain owned by an honest signer.
+
+That is why simple chain partitioning is insecure.
+
+### The Same Problem Exists Beyond WOTS+C
+
+This is not just a WOTS+C problem.
+
+For checksum-based WOTS/WOTS+:
+
+- the checksum guarantees that some chain must decrease globally;
+- but if all decreasing chains can be chosen inside the corrupted-owned subset, the adversary still wins.
+
+So the problem is structural:
+
+- a **global** monotonicity constraint is not enough for multi-owner security;
+- you would need a constraint that forces a decrease inside every honest-owned block.
+
+That is a much stronger condition and essentially pushes the design toward redundancy, per-signer encodings, or secret sharing.
+
+### Can It Be Salvaged For `n-of-n`?
+
+Not in the simple form above.
+
+To make `n-of-n` secure, you would need every distinct new message to force at least one backward step in every signer's part of the secret state.
+
+That suggests only a few directions:
+
+- give every signer a full WOTS-like block over the whole message;
+- encode the message redundantly into per-signer blocks;
+- or secret-share each chain rather than assign ownership.
+
+But then the construction is no longer the simple cheap partitioning idea.
+
+It becomes one of:
+
+- a multi-OTS / multi-signature style construction;
+- a Boolean-share / CRV construction;
+- or general MPC / secret-sharing of the underlying chain values.
+
+### Threshold Extension Is Even Worse
+
+For `t-of-n`, the naive ownership idea gets harder, not easier.
+
+To support threshold signing, each chain must somehow be recoverable from any authorized subset.
+
+The obvious options are:
+
+- replicate chain ownership across enough parties;
+- assign chains to quorums;
+- or secret-share each chain value.
+
+These map directly to known expensive directions:
+
+- quorum assignment causes combinatorial blow-up;
+- chain sharing becomes the `2022/241` Boolean-share / CRV style;
+- secret-sharing chain values returns to MPC-style threshold signing.
+
+So the threshold version of the simple idea does not avoid the known hard parts. It just recreates them in another form.
+
+### Closest Prior Art
+
+I do **not** know a source claiming the exact simple chain-partition idea as a secure threshold scheme.
+
+The closest things I found are:
+
+- [`2203.pdf`](/home/user/shrincs-cpp/2203.pdf), Section 15.1:
+  - "Multi-Signatures via Multi-OTS/FTS"
+  - each user has its own WOTS / FTS material and the results are combined at a higher level;
+  - this is closer to "everyone has their own OTS contribution" than to splitting one WOTS across owners.
+- Distributed and Threshold Hash-Based Signatures (`ePrint 2022/241`):
+  - https://eprint.iacr.org/2022/241.pdf
+  - this splits **each secret value** into XOR shares plus a CRV share;
+  - it is much heavier than your idea, but it directly addresses the security issue that the naive ownership split leaves open.
+- Hash-Based Multi-Signatures for Post-Quantum Ethereum (`ePrint 2025/055`):
+  - https://eprint.iacr.org/2025/055.pdf
+  - this goes in the non-interactive aggregation direction via succinct arguments, again avoiding the naive chain-ownership split.
+
+My best assessment is:
+
+- the exact idea is probably best viewed as an intuitive but insecure variant;
+- it is close enough to known themes that I would **not** treat it as a likely new secure construction;
+- the reason there is no obvious literature championing it is probably that the simple form breaks too easily.
+
+### Useful Takeaway From The Idea
+
+Even though the naive construction fails, the idea is still useful because it identifies the real design requirement:
+
+- a standard WOTS verifier does not care who created each chain value;
+- therefore the whole problem is not correctness, but ensuring that every successful forgery must require a backward step in secret material that the adversary does not control.
+
+That points toward:
+
+- secret-sharing individual chain values;
+- per-signer redundant encodings;
+- or a different higher-level multi-signature construction.
+
+### Bottom Line
+
+The signer-partitioned WOTS-chain idea is:
+
+- **correct as a cooperative signing procedure**;
+- **not secure as a real `n-of-n` threshold construction in its naive form**;
+- **even less promising for `t-of-n` without collapsing into known heavyweight techniques**.
+
+So my conclusion is:
+
+- nice intuition;
+- not a viable replacement for MPC / secret sharing by itself;
+- closest in spirit to existing multi-OTS and share-based lines of work, but not something I would treat as a secure new threshold design.
+
+An even shorter intuition for why it fails is:
+
+- a signer in this construction does **not** authorize one exact message digest;
+- it only authorizes the subset of digests whose coordinates on that signer's owned chains are fixed, while the other coordinates remain free;
+- the other participants can then steer those free coordinates to another valid digest / encoding;
+- so the signer is really signing a whole family of messages, not a single message.
+
+That is the opposite of what a secure threshold signature share must do.
+
 ## MPC Backend Fit
 
 ## For Current SHRINCS
