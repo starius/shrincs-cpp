@@ -33,11 +33,51 @@ namespace UXMSS
         return res;
     }
 
+    unsigned char* uxmss_treehash_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t level)
+    {
+        unsigned char* left = new unsigned char[N];
+        memcpy(left, leaves + level * N, N);
+
+        unsigned char* right;
+        if (level == HSF - 1)
+        {
+            right = new unsigned char[N];
+            memcpy(right, leaves + HSF * N, N);
+        }
+        else
+        {
+            right = uxmss_treehash_from_leaves(leaves, hash_ctx, adrs, level + 1);
+        }
+
+        setTypeAndClear(adrs, SF_TREE);
+        setTreeHeight(adrs, HSF - level);
+        setTreeIndex(adrs, 0);
+
+        auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+        ctx = sha256_add_to_ctx(ctx, left, N);
+        ctx = sha256_add_to_ctx(ctx, right, N);
+
+        unsigned char* res = new unsigned char[N];
+        sha256_finalize(ctx, res);
+
+        delete[] left;
+        delete[] right;
+
+        return res;
+    }
+
     unsigned char* uxmss_root(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs)
     {
         setLayerAddress(adrs, 0);
         setTreeAddress(adrs, 0, 0);
         return uxmss_treehash(sk_seed, hash_ctx, adrs, 0);
+    }
+
+    unsigned char* uxmss_root_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs)
+    {
+        setLayerAddress(adrs, 0);
+        setTreeAddress(adrs, 0, 0);
+        return uxmss_treehash_from_leaves(leaves, hash_ctx, adrs, 0);
     }
 
     unsigned char* uxmss_auth_path(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t q)
@@ -75,6 +115,42 @@ namespace UXMSS
                 tmp = wots_pk_gen(sk_seed, hash_ctx, adrs, HSF - i, true);
                 memcpy(auth + N*i, tmp, N);
                 delete[] tmp;
+            }
+        }
+
+        return auth;
+    }
+
+    unsigned char* uxmss_auth_path_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t q)
+    {
+        unsigned char* auth = new unsigned char[(q > HSF ? q - 1 : q) * N];
+
+        setLayerAddress(adrs, 0);
+        setTreeAddress(adrs, 0, 0);
+
+        if (q <= HSF)
+        {
+            if (q == HSF)
+            {
+                memcpy(auth, leaves + HSF * N, N);
+            }
+            else
+            {
+                unsigned char* tmp = uxmss_treehash_from_leaves(leaves, hash_ctx, adrs, q);
+                memcpy(auth, tmp, N);
+                delete[] tmp;
+            }
+
+            for (uint32_t i = 1; i < q; i++)
+            {
+                memcpy(auth + N * i, leaves + (q - i - 1) * N, N);
+            }
+        }
+        else
+        {
+            for (uint32_t i = 0; i < HSF; i++)
+            {
+                memcpy(auth + N * i, leaves + (HSF - i - 1) * N, N);
             }
         }
 

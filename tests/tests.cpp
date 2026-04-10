@@ -59,6 +59,42 @@ TEST(XMSSTest, SignVerify) {
     delete[] root;
 }
 
+TEST(XMSSTest, RootAndAuthFromLeaves) {
+    unsigned char sk_seed[N];
+    unsigned char pk_seed[N];
+    unsigned char* adrs = new unsigned char[32]();
+
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed, N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+    uint32_t leaf_count = 1u << H_PRIME;
+    std::vector<unsigned char> leaves(leaf_count * N);
+    for (uint32_t i = 0; i < leaf_count; i++) {
+        auto leaf = WOTS_C::wots_pk_gen(sk_seed, hash_ctx, adrs, i, false);
+        memcpy(leaves.data() + i * N, leaf, N);
+        delete[] leaf;
+    }
+
+    auto root = XMSS::xmss_root(sk_seed, hash_ctx, adrs, H_PRIME);
+    auto root_from_leaves = XMSS::xmss_root_from_leaves(leaves.data(), hash_ctx, adrs, H_PRIME);
+    EXPECT_TRUE(memcmp(root, root_from_leaves, N) == 0);
+
+    uint32_t idx = 123;
+    auto auth = XMSS::xmss_auth_path(sk_seed, hash_ctx, adrs, H_PRIME, idx);
+    auto auth_from_leaves = XMSS::xmss_auth_path_from_leaves(leaves.data(), hash_ctx, adrs, H_PRIME, idx);
+    EXPECT_TRUE(memcmp(auth, auth_from_leaves, H_PRIME * N) == 0);
+
+    delete[] adrs;
+    delete[] root;
+    delete[] root_from_leaves;
+    delete[] auth;
+    delete[] auth_from_leaves;
+}
+
 TEST(UXMSSTest, SignVerify) {
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0);
 
@@ -85,6 +121,48 @@ TEST(UXMSSTest, SignVerify) {
     delete[] signature;
     delete[] pkey;
     delete[] root;
+}
+
+TEST(UXMSSTest, RootAndAuthFromLeaves) {
+    unsigned char sk_seed[N];
+    unsigned char pk_seed[N];
+    unsigned char* adrs = new unsigned char[32]();
+
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed, N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+    std::vector<unsigned char> leaves((HSF + 1) * N);
+    for (uint32_t q = 1; q <= HSF + 1; q++) {
+        auto leaf = WOTS_C::wots_pk_gen(sk_seed, hash_ctx, adrs, q, true);
+        memcpy(leaves.data() + (q - 1) * N, leaf, N);
+        delete[] leaf;
+    }
+
+    auto root = UXMSS::uxmss_root(sk_seed, hash_ctx, adrs);
+    auto root_from_leaves = UXMSS::uxmss_root_from_leaves(leaves.data(), hash_ctx, adrs);
+    EXPECT_TRUE(memcmp(root, root_from_leaves, N) == 0);
+
+    uint32_t q = 10;
+    auto auth = UXMSS::uxmss_auth_path(sk_seed, hash_ctx, adrs, q);
+    auto auth_from_leaves = UXMSS::uxmss_auth_path_from_leaves(leaves.data(), hash_ctx, adrs, q);
+    EXPECT_TRUE(memcmp(auth, auth_from_leaves, q * N) == 0);
+
+    uint32_t last_q = HSF + 1;
+    auto last_auth = UXMSS::uxmss_auth_path(sk_seed, hash_ctx, adrs, last_q);
+    auto last_auth_from_leaves = UXMSS::uxmss_auth_path_from_leaves(leaves.data(), hash_ctx, adrs, last_q);
+    EXPECT_TRUE(memcmp(last_auth, last_auth_from_leaves, HSF * N) == 0);
+
+    delete[] adrs;
+    delete[] root;
+    delete[] root_from_leaves;
+    delete[] auth;
+    delete[] auth_from_leaves;
+    delete[] last_auth;
+    delete[] last_auth_from_leaves;
 }
 
 TEST(FORSTest, ExtractBits) {

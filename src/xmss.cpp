@@ -29,9 +29,43 @@ namespace XMSS
         return res;
     }
 
+    unsigned char* xmss_treehash_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t target_height, uint32_t start_idx)
+    {
+        if (target_height == 0)
+        {
+            unsigned char* res = new unsigned char[N];
+            memcpy(res, leaves + start_idx * N, N);
+            return res;
+        }
+
+        auto left = xmss_treehash_from_leaves(leaves, hash_ctx, adrs, target_height - 1, start_idx);
+        auto right = xmss_treehash_from_leaves(leaves, hash_ctx, adrs, target_height - 1, start_idx + (1u << (target_height - 1)));
+
+        setTypeAndClear(adrs, SL_TREE);
+        setTreeHeight(adrs, target_height);
+        setTreeIndex(adrs, start_idx >> target_height);
+
+        auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+        ctx = sha256_add_to_ctx(ctx, left, N);
+        ctx = sha256_add_to_ctx(ctx, right, N);
+
+        unsigned char* res = new unsigned char[N];
+        sha256_finalize(ctx, res);
+
+        delete[] left;
+        delete[] right;
+
+        return res;
+    }
+
     unsigned char* xmss_root(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t h_prime)
     {
         return xmss_treehash(sk_seed, hash_ctx, adrs, h_prime, 0);
+    }
+
+    unsigned char* xmss_root_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t h_prime)
+    {
+        return xmss_treehash_from_leaves(leaves, hash_ctx, adrs, h_prime, 0);
     }
 
     unsigned char* xmss_auth_path(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t h_prime, uint32_t idx)
@@ -46,6 +80,21 @@ namespace XMSS
             delete[] tmp;
         }
         
+        return auth;
+    }
+
+    unsigned char* xmss_auth_path_from_leaves(const unsigned char* leaves, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t h_prime, uint32_t idx)
+    {
+        unsigned char* auth = new unsigned char[h_prime * N];
+        unsigned char* tmp;
+        for (uint32_t i = 0; i < h_prime; i++)
+        {
+            uint32_t sibling_start = ((idx ^ (1 << i)) >> i) << i;
+            tmp = xmss_treehash_from_leaves(leaves, hash_ctx, adrs, i, sibling_start);
+            memcpy(auth + i * N, tmp, N);
+            delete[] tmp;
+        }
+
         return auth;
     }
 
