@@ -153,19 +153,41 @@ Follow-up:
 - if the persisted format starts changing often, add a versioned header before
   exposing it beyond local research use.
 
+### 10. Keep the secure-kernel seam narrow
+
+Decision:
+
+- define the current backend seam around only:
+  - seed-share sampling,
+  - online `secure_prf_msg`,
+  - offline stateful chain-cache splitting/generation.
+
+Reason:
+
+- that matches the actual secret/public split of the stateful path;
+- it avoids pushing public digesting, grinding, tree building, or signature
+  assembly behind an MPC abstraction prematurely;
+- it gives the future real backend a small, testable contract.
+
+Follow-up:
+
+- when the real MPC backend arrives, implement it behind the same interface
+  before widening the boundary for any new features.
+
 ## Next Implementation Steps
 
 1. Add a `replay` or `inspect` command to the local simulator CLI so a saved
    setup directory can be audited without signing.
 2. Add explicit key identifiers to the state log and persisted setup directory.
-3. Introduce a narrow `secure_kernels` interface so the current cleartext
-   simulator backend can be swapped for a real MPC backend cleanly.
-4. Start the minimal MPC backend around:
+3. Start the minimal MPC backend behind `secure_kernels`, beginning with:
    - dealerless seed generation,
    - online `secure_prf_msg`,
    - offline chain-batch generation.
-5. Add malicious-fault tests for wrong chain-value shares and stale transcript
+4. Add malicious-fault tests for wrong chain-value shares and stale transcript
    hashes.
+5. Decide whether the first real backend attempt should target only
+   `secure_prf_msg` or both `secure_prf_msg` and offline chain-cache generation
+   in the same branch.
 
 ## Remote Work Notes
 
