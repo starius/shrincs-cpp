@@ -48,6 +48,7 @@ namespace MPC
     void verify_dealerless_seed_commitment(const DealerlessSeedShares& shares, const DealerlessSeedCommitment& commitment);
     CombinedSeeds combine_dealerless_seed_shares(const DealerlessSeedShares& lhs, const DealerlessSeedShares& rhs);
 
+    std::array<unsigned char, TRANSCRIPT_HASH_LEN> sha3_256_digest(const unsigned char* data, size_t len);
     std::string bytes_to_hex(const unsigned char* data, size_t len);
     std::vector<unsigned char> hex_to_bytes(const std::string& hex);
     std::string hash_message_hex(const std::vector<unsigned char>& message);

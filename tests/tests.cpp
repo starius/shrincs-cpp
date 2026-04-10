@@ -444,6 +444,46 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
     delete[] cached_signature;
 }
 
+TEST(MPCSetupTest, StatefulChainCommitmentsDetectTampering) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+    auto artifacts = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
+
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x6B);
+    uint32_t q = 3;
+
+    unsigned char opt_rand[N];
+    memcpy(opt_rand, pk.seed.data(), N);
+
+    unsigned char r[R_LEN];
+    prf_msg(sk.prf.data(), pk.seed.data(), opt_rand, message.data(), message.size(), false, 0, R_LEN, r);
+
+    std::array<unsigned char, 32> adrs{};
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+
+    setLayerAddress(adrs.data(), 0);
+    setTreeAddress(adrs.data(), 0, 0);
+
+    unsigned char digest[N];
+    unsigned char msg_digits[L];
+    uint32_t ctr;
+    WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs.data(), q, true, false, digest, &ctr, msg_digits);
+
+    unsigned char chain_values[L * N];
+    MPC::copy_stateful_signature_chain_values(artifacts.stateful_chain_cache, q, msg_digits, chain_values);
+    EXPECT_NO_THROW(MPC::verify_stateful_signature_chain_values(artifacts, q, msg_digits, chain_values));
+
+    chain_values[0] ^= 0x01;
+    EXPECT_THROW(MPC::verify_stateful_signature_chain_values(artifacts, q, msg_digits, chain_values), std::runtime_error);
+}
+
 TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
     auto party0_log = unique_state_log_path("mpc-sim-party0");
     auto party1_log = unique_state_log_path("mpc-sim-party1");

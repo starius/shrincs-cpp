@@ -17,6 +17,7 @@ namespace MPC
 
     StatefulSetupArtifacts::StatefulSetupArtifacts()
         : stateful_chain_cache((HSF + 1) * L * W * N),
+          stateful_chain_commitments((HSF + 1) * L * W * TRANSCRIPT_HASH_LEN),
           stateful_leaves((HSF + 1) * N),
           stateful_auth_cache((HSF + 1) * HSF * N),
           top_stateless_leaves((1u << H_PRIME) * N),
@@ -40,6 +41,22 @@ namespace MPC
         }
 
         return (((static_cast<size_t>(q) - 1) * L + chain) * W + step) * N;
+    }
+
+    size_t stateful_chain_commitment_offset(uint32_t q, uint32_t chain, uint32_t step)
+    {
+        validate_q(q);
+
+        if (chain >= L)
+        {
+            throw std::runtime_error("Invalid WOTS chain index");
+        }
+        if (step >= W)
+        {
+            throw std::runtime_error("Invalid WOTS chain step");
+        }
+
+        return (((static_cast<size_t>(q) - 1) * L + chain) * W + step) * TRANSCRIPT_HASH_LEN;
     }
 
     size_t stateful_auth_cache_offset(uint32_t q)
@@ -73,6 +90,29 @@ namespace MPC
         }
     }
 
+    void verify_stateful_signature_chain_values(const StatefulSetupArtifacts& artifacts, uint32_t q, const unsigned char* msg_digits, const unsigned char* chain_values)
+    {
+        if (artifacts.stateful_chain_commitments.size() != static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN)
+        {
+            throw std::runtime_error("Unexpected stateful chain-commitment size");
+        }
+
+        for (uint32_t i = 0; i < L; i++)
+        {
+            if (msg_digits[i] >= W)
+            {
+                throw std::runtime_error("Invalid WOTS message digit");
+            }
+
+            auto digest = sha3_256_digest(chain_values + i * N, N);
+            size_t commitment_offset = stateful_chain_commitment_offset(q, i, msg_digits[i]);
+            if (memcmp(digest.data(), artifacts.stateful_chain_commitments.data() + commitment_offset, TRANSCRIPT_HASH_LEN) != 0)
+            {
+                throw std::runtime_error("Stateful chain-value commitment mismatch");
+            }
+        }
+    }
+
     StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed)
     {
         StatefulSetupArtifacts artifacts;
@@ -95,6 +135,16 @@ namespace MPC
 
             for (uint32_t i = 0; i < L; i++)
             {
+                for (uint32_t step = 0; step < W; step++)
+                {
+                    size_t cache_offset = stateful_chain_cache_offset(q, i, step);
+                    auto digest = sha3_256_digest(artifacts.stateful_chain_cache.data() + cache_offset, N);
+                    memcpy(
+                        artifacts.stateful_chain_commitments.data() + stateful_chain_commitment_offset(q, i, step),
+                        digest.data(),
+                        digest.size());
+                }
+
                 size_t endpoint_offset = stateful_chain_cache_offset(q, i, W - 1);
                 memcpy(endpoints.data() + i * N, artifacts.stateful_chain_cache.data() + endpoint_offset, N);
             }

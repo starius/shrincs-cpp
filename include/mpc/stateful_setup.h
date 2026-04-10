@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <vector>
 
+#include "mpc/protocol.h"
 #include "shrincs.h"
 
 namespace MPC
@@ -11,6 +12,7 @@ namespace MPC
     struct StatefulSetupArtifacts
     {
         std::vector<unsigned char> stateful_chain_cache;
+        std::vector<unsigned char> stateful_chain_commitments;
         std::vector<unsigned char> stateful_leaves;
         std::vector<unsigned char> stateful_auth_cache;
         std::vector<unsigned char> top_stateless_leaves;
@@ -22,9 +24,11 @@ namespace MPC
     };
 
     size_t stateful_chain_cache_offset(uint32_t q, uint32_t chain, uint32_t step);
+    size_t stateful_chain_commitment_offset(uint32_t q, uint32_t chain, uint32_t step);
     size_t stateful_auth_cache_offset(uint32_t q);
     uint32_t stateful_auth_length(uint32_t q);
     void copy_stateful_signature_chain_values(const std::vector<unsigned char>& cache, uint32_t q, const unsigned char* msg_digits, unsigned char* out);
+    void verify_stateful_signature_chain_values(const StatefulSetupArtifacts& artifacts, uint32_t q, const unsigned char* msg_digits, const unsigned char* chain_values);
     StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed);
 }
 

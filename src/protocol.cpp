@@ -112,6 +112,13 @@ namespace MPC
         return combined;
     }
 
+    std::array<unsigned char, TRANSCRIPT_HASH_LEN> sha3_256_digest(const unsigned char* data, size_t len)
+    {
+        std::array<unsigned char, TRANSCRIPT_HASH_LEN> digest;
+        sha3_256(data, len, digest.data());
+        return digest;
+    }
+
     std::string bytes_to_hex(const unsigned char* data, size_t len)
     {
         static const char* alphabet = "0123456789abcdef";
@@ -147,8 +154,7 @@ namespace MPC
 
     std::string hash_message_hex(const std::vector<unsigned char>& message)
     {
-        std::array<unsigned char, TRANSCRIPT_HASH_LEN> digest;
-        sha3_256(message.data(), message.size(), digest.data());
+        auto digest = sha3_256_digest(message.data(), message.size());
         return bytes_to_hex(digest.data(), digest.size());
     }
 
