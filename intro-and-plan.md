@@ -95,6 +95,18 @@ Useful terminology:
 - **chain endpoint**: the final public value after `w - 1` steps;
 - **digit**: the message-dependent position chosen on a chain.
 
+ASCII picture:
+
+```text
+chain start                                  public endpoint
+   x0  --H-->  x1  --H-->  x2  --H--> ... --H-->  x_(w-1)
+                 ^                                         ^
+                 |                                         |
+          signer reveals                             verifier hashes
+          one position x_a                           forward until here
+          for digit a
+```
+
 ### 4. Why WOTS Needs A Checksum
 
 There is a subtle problem with naive Winternitz signatures.
@@ -122,6 +134,29 @@ This is the core security intuition of Winternitz signatures:
 - but the encoding plus checksum ensures a forgery needs at least one backward step.
 
 That intuition is very important later when we analyze bad threshold ideas.
+
+ASCII picture:
+
+```text
+seen signature positions:
+
+  chain 0: a0
+  chain 1: a1
+  ...
+  chain l: al
+
+attacker can always move FORWARD:
+
+  a_i -> a_i+1 -> a_i+2 -> ...
+
+checksum / constrained encoding tries to force:
+
+  "if some coordinates go up, at least one coordinate must go down"
+
+and "go down" means:
+
+  attacker would need an unseen preimage
+```
 
 ### 5. WOTS+, WOTS-TW, And Tweakable Hashing
 
@@ -265,6 +300,19 @@ If `S_wn` is pushed upward:
 
 This is one of the central parameter tradeoffs in SHRINCS.
 
+ASCII picture:
+
+```text
+candidate digest
+    |
+    v
+base-w digits: d0, d1, ..., d_(l-1)
+    |
+    +--> accept only if d0 + d1 + ... + d_(l-1) = S_wn
+    |
+    `--> otherwise keep grinding
+```
+
 ### 9. Grinding
 
 Grinding means:
@@ -306,6 +354,18 @@ Once `R` is known:
 - the resulting WOTS chain positions are public.
 
 This is exactly why the stateful SHRINCS path looks much more threshold-friendly than the stateless one.
+
+ASCII picture:
+
+```text
+stateful WOTS+C in SHRINCS
+
+message --> PRF_msg --> R --> H_msg --> digest --> H_grind(digest, ctr)
+                                                 --> base-w digits
+                                                 --> sum == S_wn ?
+
+only the PRF_msg step is secret-key work
+```
 
 ### 11. Internal Signatures Versus External Signatures
 
@@ -352,6 +412,20 @@ Useful terms:
 - **authentication path**: siblings needed to recompute the root
 - **root**: the overall public key
 - **state**: the signer must know which leaves are already used
+
+ASCII picture:
+
+```text
+                   root = public key
+                      /            \
+                   node            node
+                  /   \           /   \
+               leaf  leaf      leaf  leaf
+                |      |         |      |
+              WOTS   WOTS      WOTS   WOTS
+
+signature = one leaf's WOTS signature + sibling nodes on path to root
+```
 
 ### 13. XMSS: The Standard Stateful Merkle-Signature Pattern
 
@@ -427,6 +501,24 @@ FORS relaxes this:
 
 This is why removing FORS is not a local tweak. It changes the whole stateless design story.
 
+ASCII picture:
+
+```text
+without FORS:
+
+  message --> one-time leaf directly
+
+stateless problem:
+
+  same leaf chosen twice => catastrophic reuse
+
+with FORS:
+
+  message --> few-time layer --> hypertree leaf
+
+now some reuse is tolerable, provided one FORS instance is not overused too often
+```
+
 ### 17. FORS+C In SHRINCS
 
 SHRINCS uses FORS+C, which is a compressed variant of FORS.
@@ -454,6 +546,18 @@ So unlike stateful WOTS+C:
 
 That is the main reason the stateless threshold path is hard.
 
+ASCII picture:
+
+```text
+stateless FORS+C in current SHRINCS
+
+message --> PRF_msg_ctr(sk.prf, ctr, m) --> R --> H_msg_fors(R, m)
+                                                 --> FORS indices
+                                                 --> condition satisfied?
+
+every retry needs another SECRET PRF evaluation
+```
+
 ### 18. The Trees Inside SHRINCS: UXMSS And XMSS
 
 SHRINCS is hybrid. It has two different tree systems.
@@ -474,6 +578,26 @@ So:
 - early stateful signatures are very compact;
 - the signer must track the current `q`;
 - if state is lost, this path cannot be safely continued.
+
+ASCII picture:
+
+```text
+UXMSS intuition
+
+root
+ |
++-- left:  WOTS for q = 1
+|
+`-- right subtree
+     |
+     +-- left:  WOTS for q = 2
+     |
+     `-- deeper right subtree
+           ...
+
+small q  => short auth path
+large q  => longer auth path
+```
 
 #### Stateless side: balanced XMSS hypertree
 
@@ -531,6 +655,25 @@ The idea is:
 
 - as long as state exists, signatures stay small;
 - if state is lost, funds remain spendable with larger stateless signatures.
+
+ASCII picture:
+
+```text
+                 SHRINCS public key
+                       |
+          +------------+------------+
+          |                         |
+       PK.sf                     PK.sl
+    stateful root            stateless root
+          |                         |
+       UXMSS                FORS+C -> XMSS -> XMSS
+
+normal mode:
+  state available -> use UXMSS path
+
+recovery mode:
+  state lost      -> use FORS + hypertree path
+```
 
 ### 21. What The Address Structure `ADRS` Really Does
 
@@ -686,6 +829,18 @@ That is why this document spends so much time on:
 - FORS;
 - stateful versus stateless modes;
 - and the exact location of the PRF calls.
+
+ASCII picture:
+
+```text
+thresholdization checklist
+
+  which values are secret?       -> seeds, chain starts, PRF outputs
+  which work is public?          -> some hashing, some grinding, auth paths
+  what can be precomputed?       -> chain intermediates, tree data
+  what must bind the message?    -> participant authorization
+  what must never be reused?     -> one-time material, state counters
+```
 
 ### 25. A Reading Hint For The Rest Of This Document
 
