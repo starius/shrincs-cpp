@@ -29,3 +29,7 @@ benchmark:
 	mkdir -p bin
 	g++ -O3 -Wall -Wno-deprecated-declarations $(SRC_NO_MAIN) tests/bench.cpp -I include -o bin/bench $(BENCH_FLAGS) -lssl -lcrypto -DSHRINCS_L
 	./bin/bench
+
+mpc-simulator:
+	mkdir -p bin
+	g++ -g -Wall -Wno-deprecated-declarations $(SRC_NO_MAIN) tools/mpc_simulator.cpp -I include -o bin/mpc_simulator -lssl -lcrypto -DSHRINCS_L

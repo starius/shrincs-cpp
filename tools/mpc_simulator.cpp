@@ -1,0 +1,78 @@
+#include <filesystem>
+#include <iostream>
+#include <stdexcept>
+#include <vector>
+
+#include "mpc/persistence.h"
+
+namespace
+{
+    void print_usage()
+    {
+        std::cerr << "Usage:\n";
+        std::cerr << "  mpc_simulator setup <directory>\n";
+        std::cerr << "  mpc_simulator sign <directory> <sid> <message-hex>\n";
+    }
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        if (argc < 3)
+        {
+            print_usage();
+            return 1;
+        }
+
+        const std::string command = argv[1];
+        const std::string directory = argv[2];
+
+        if (command == "setup")
+        {
+            if (argc != 3)
+            {
+                print_usage();
+                return 1;
+            }
+
+            auto setup = MPC::simulate_local_setup(
+                (std::filesystem::path(directory) / "party0.log").string(),
+                (std::filesystem::path(directory) / "party1.log").string());
+            MPC::save_local_simulator_setup(directory, setup);
+
+            std::cout << "directory=" << directory << "\n";
+            std::cout << "pk_seed=" << MPC::bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
+            std::cout << "pk_root=" << MPC::bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";
+            return 0;
+        }
+
+        if (command == "sign")
+        {
+            if (argc != 5)
+            {
+                print_usage();
+                return 1;
+            }
+
+            const std::string sid = argv[3];
+            auto message = MPC::hex_to_bytes(argv[4]);
+            auto setup = MPC::load_local_simulator_setup(directory);
+            auto result = MPC::simulate_local_stateful_sign(setup, message, sid);
+
+            std::cout << "sid=" << sid << "\n";
+            std::cout << "q=" << result.q << "\n";
+            std::cout << "transcript_hash=" << result.transcript_hash << "\n";
+            std::cout << "signature=" << MPC::bytes_to_hex(result.signature.data(), result.signature.size()) << "\n";
+            return 0;
+        }
+
+        print_usage();
+        return 1;
+    }
+    catch (const std::exception& e)
+    {
+        std::cerr << "error: " << e.what() << "\n";
+        return 1;
+    }
+}

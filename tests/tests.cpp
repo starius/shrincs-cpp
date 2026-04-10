@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <unistd.h>
 #include "shrincs.h"
+#include "mpc/persistence.h"
 #include "mpc/protocol.h"
 #include "mpc/simulator.h"
 #include "mpc/stateful_setup.h"
@@ -513,6 +514,33 @@ TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);
+}
+
+TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
+    auto workdir = std::filesystem::temp_directory_path() /
+        ("mpc-sim-" + std::to_string(::getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto party0_log = (workdir / "party0.log").string();
+    auto party1_log = (workdir / "party1.log").string();
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    MPC::save_local_simulator_setup(workdir.string(), setup);
+    auto loaded = MPC::load_local_simulator_setup(workdir.string());
+
+    EXPECT_EQ(loaded.party0.state_log_path, party0_log);
+    EXPECT_EQ(loaded.party1.state_log_path, party1_log);
+    EXPECT_EQ(loaded.party0.stateful_chain_cache_share, setup.party0.stateful_chain_cache_share);
+    EXPECT_EQ(loaded.party1.stateful_chain_cache_share, setup.party1.stateful_chain_cache_share);
+    EXPECT_EQ(loaded.public_artifacts.pk.seed, setup.public_artifacts.pk.seed);
+    EXPECT_EQ(loaded.public_artifacts.pk.root, setup.public_artifacts.pk.root);
+    EXPECT_EQ(loaded.public_artifacts.sl, setup.public_artifacts.sl);
+    EXPECT_EQ(loaded.public_artifacts.sf, setup.public_artifacts.sf);
+    EXPECT_EQ(loaded.public_artifacts.stateful_chain_commitments, setup.public_artifacts.stateful_chain_commitments);
+
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x55);
+    auto result = MPC::simulate_local_stateful_sign(loaded, message, "sid-load-1");
+    EXPECT_TRUE(shrincs_verify(message, result.signature.data(), result.signature.size(), loaded.public_artifacts.pk));
+
+    std::filesystem::remove_all(workdir);
 }
 
 TEST(SHRINCSTest, StatefulSignVerify) {

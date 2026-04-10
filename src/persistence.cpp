@@ -1,0 +1,192 @@
+#include "mpc/persistence.h"
+
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <stdexcept>
+
+namespace MPC
+{
+    namespace
+    {
+        inline constexpr size_t CHAIN_CACHE_SHARE_SIZE = static_cast<size_t>(HSF + 1) * L * W * N;
+        inline constexpr size_t CHAIN_COMMITMENTS_SIZE = static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN;
+        inline constexpr size_t STATEFUL_LEAVES_SIZE = static_cast<size_t>(HSF + 1) * N;
+        inline constexpr size_t STATEFUL_AUTH_CACHE_SIZE = static_cast<size_t>(HSF + 1) * HSF * N;
+        inline constexpr size_t TOP_STATELESS_LEAVES_SIZE = static_cast<size_t>(1u << H_PRIME) * N;
+        inline constexpr size_t PARTY_FILE_SIZE = 3 * N + CHAIN_CACHE_SHARE_SIZE;
+        inline constexpr size_t PUBLIC_FILE_SIZE =
+            2 * N +   // pk.seed, pk.root
+            2 * N +   // sf, sl
+            CHAIN_COMMITMENTS_SIZE +
+            STATEFUL_LEAVES_SIZE +
+            STATEFUL_AUTH_CACHE_SIZE +
+            TOP_STATELESS_LEAVES_SIZE;
+
+        void write_exact_file(const std::filesystem::path& path, const unsigned char* data, size_t len)
+        {
+            if (std::filesystem::exists(path))
+            {
+                throw std::runtime_error("Refusing to overwrite existing file: " + path.string());
+            }
+
+            std::ofstream out(path, std::ios::binary);
+            if (!out.is_open())
+            {
+                throw std::runtime_error("Unable to open file for writing: " + path.string());
+            }
+
+            out.write(reinterpret_cast<const char*>(data), len);
+            out.flush();
+            if (!out.good())
+            {
+                throw std::runtime_error("Unable to write file: " + path.string());
+            }
+        }
+
+        std::vector<unsigned char> read_exact_file(const std::filesystem::path& path, size_t expected_len)
+        {
+            std::ifstream in(path, std::ios::binary);
+            if (!in.is_open())
+            {
+                throw std::runtime_error("Unable to open file for reading: " + path.string());
+            }
+
+            std::vector<unsigned char> data(expected_len);
+            in.read(reinterpret_cast<char*>(data.data()), expected_len);
+            if (in.gcount() != static_cast<std::streamsize>(expected_len) || in.peek() != EOF)
+            {
+                throw std::runtime_error("Unexpected file size: " + path.string());
+            }
+
+            return data;
+        }
+
+        void touch_empty_file(const std::filesystem::path& path)
+        {
+            if (std::filesystem::exists(path))
+            {
+                throw std::runtime_error("Refusing to overwrite existing file: " + path.string());
+            }
+
+            std::ofstream out(path, std::ios::binary);
+            if (!out.is_open())
+            {
+                throw std::runtime_error("Unable to create file: " + path.string());
+            }
+        }
+    }
+
+    void save_local_simulator_setup(const std::string& directory, const LocalSimulatorSetup& setup)
+    {
+        const std::filesystem::path dir(directory);
+        std::filesystem::create_directories(dir);
+
+        std::vector<unsigned char> party0(PARTY_FILE_SIZE);
+        std::vector<unsigned char> party1(PARTY_FILE_SIZE);
+        std::vector<unsigned char> public_data(PUBLIC_FILE_SIZE);
+
+        if (setup.party0.stateful_chain_cache_share.size() != CHAIN_CACHE_SHARE_SIZE ||
+            setup.party1.stateful_chain_cache_share.size() != CHAIN_CACHE_SHARE_SIZE)
+        {
+            throw std::runtime_error("Unexpected party chain-cache share size");
+        }
+        if (setup.public_artifacts.stateful_chain_commitments.size() != CHAIN_COMMITMENTS_SIZE ||
+            setup.public_artifacts.stateful_leaves.size() != STATEFUL_LEAVES_SIZE ||
+            setup.public_artifacts.stateful_auth_cache.size() != STATEFUL_AUTH_CACHE_SIZE ||
+            setup.public_artifacts.top_stateless_leaves.size() != TOP_STATELESS_LEAVES_SIZE)
+        {
+            throw std::runtime_error("Unexpected public-artifact size");
+        }
+
+        size_t offset = 0;
+        memcpy(party0.data() + offset, setup.party0.seed_shares.seed_share.data(), N);
+        offset += N;
+        memcpy(party0.data() + offset, setup.party0.seed_shares.prf_share.data(), N);
+        offset += N;
+        memcpy(party0.data() + offset, setup.party0.seed_shares.pk_seed_share.data(), N);
+        offset += N;
+        memcpy(party0.data() + offset, setup.party0.stateful_chain_cache_share.data(), CHAIN_CACHE_SHARE_SIZE);
+
+        offset = 0;
+        memcpy(party1.data() + offset, setup.party1.seed_shares.seed_share.data(), N);
+        offset += N;
+        memcpy(party1.data() + offset, setup.party1.seed_shares.prf_share.data(), N);
+        offset += N;
+        memcpy(party1.data() + offset, setup.party1.seed_shares.pk_seed_share.data(), N);
+        offset += N;
+        memcpy(party1.data() + offset, setup.party1.stateful_chain_cache_share.data(), CHAIN_CACHE_SHARE_SIZE);
+
+        offset = 0;
+        memcpy(public_data.data() + offset, setup.public_artifacts.pk.seed.data(), N);
+        offset += N;
+        memcpy(public_data.data() + offset, setup.public_artifacts.pk.root.data(), N);
+        offset += N;
+        memcpy(public_data.data() + offset, setup.public_artifacts.sf.data(), N);
+        offset += N;
+        memcpy(public_data.data() + offset, setup.public_artifacts.sl.data(), N);
+        offset += N;
+        memcpy(public_data.data() + offset, setup.public_artifacts.stateful_chain_commitments.data(), CHAIN_COMMITMENTS_SIZE);
+        offset += CHAIN_COMMITMENTS_SIZE;
+        memcpy(public_data.data() + offset, setup.public_artifacts.stateful_leaves.data(), STATEFUL_LEAVES_SIZE);
+        offset += STATEFUL_LEAVES_SIZE;
+        memcpy(public_data.data() + offset, setup.public_artifacts.stateful_auth_cache.data(), STATEFUL_AUTH_CACHE_SIZE);
+        offset += STATEFUL_AUTH_CACHE_SIZE;
+        memcpy(public_data.data() + offset, setup.public_artifacts.top_stateless_leaves.data(), TOP_STATELESS_LEAVES_SIZE);
+
+        write_exact_file(dir / "party0.bin", party0.data(), party0.size());
+        write_exact_file(dir / "party1.bin", party1.data(), party1.size());
+        write_exact_file(dir / "public.bin", public_data.data(), public_data.size());
+        touch_empty_file(dir / "party0.log");
+        touch_empty_file(dir / "party1.log");
+    }
+
+    LocalSimulatorSetup load_local_simulator_setup(const std::string& directory)
+    {
+        const std::filesystem::path dir(directory);
+        auto party0 = read_exact_file(dir / "party0.bin", PARTY_FILE_SIZE);
+        auto party1 = read_exact_file(dir / "party1.bin", PARTY_FILE_SIZE);
+        auto public_data = read_exact_file(dir / "public.bin", PUBLIC_FILE_SIZE);
+
+        LocalSimulatorSetup setup;
+        setup.party0.state_log_path = (dir / "party0.log").string();
+        setup.party1.state_log_path = (dir / "party1.log").string();
+
+        size_t offset = 0;
+        memcpy(setup.party0.seed_shares.seed_share.data(), party0.data() + offset, N);
+        offset += N;
+        memcpy(setup.party0.seed_shares.prf_share.data(), party0.data() + offset, N);
+        offset += N;
+        memcpy(setup.party0.seed_shares.pk_seed_share.data(), party0.data() + offset, N);
+        offset += N;
+        setup.party0.stateful_chain_cache_share.assign(party0.data() + offset, party0.data() + offset + CHAIN_CACHE_SHARE_SIZE);
+
+        offset = 0;
+        memcpy(setup.party1.seed_shares.seed_share.data(), party1.data() + offset, N);
+        offset += N;
+        memcpy(setup.party1.seed_shares.prf_share.data(), party1.data() + offset, N);
+        offset += N;
+        memcpy(setup.party1.seed_shares.pk_seed_share.data(), party1.data() + offset, N);
+        offset += N;
+        setup.party1.stateful_chain_cache_share.assign(party1.data() + offset, party1.data() + offset + CHAIN_CACHE_SHARE_SIZE);
+
+        offset = 0;
+        memcpy(setup.public_artifacts.pk.seed.data(), public_data.data() + offset, N);
+        offset += N;
+        memcpy(setup.public_artifacts.pk.root.data(), public_data.data() + offset, N);
+        offset += N;
+        memcpy(setup.public_artifacts.sf.data(), public_data.data() + offset, N);
+        offset += N;
+        memcpy(setup.public_artifacts.sl.data(), public_data.data() + offset, N);
+        offset += N;
+        memcpy(setup.public_artifacts.stateful_chain_commitments.data(), public_data.data() + offset, CHAIN_COMMITMENTS_SIZE);
+        offset += CHAIN_COMMITMENTS_SIZE;
+        memcpy(setup.public_artifacts.stateful_leaves.data(), public_data.data() + offset, STATEFUL_LEAVES_SIZE);
+        offset += STATEFUL_LEAVES_SIZE;
+        memcpy(setup.public_artifacts.stateful_auth_cache.data(), public_data.data() + offset, STATEFUL_AUTH_CACHE_SIZE);
+        offset += STATEFUL_AUTH_CACHE_SIZE;
+        memcpy(setup.public_artifacts.top_stateless_leaves.data(), public_data.data() + offset, TOP_STATELESS_LEAVES_SIZE);
+
+        return setup;
+    }
+}
