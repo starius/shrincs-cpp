@@ -765,7 +765,9 @@ In the SHRINCS spec:
 But there is a critical implementation detail:
 
 - in current SHRINCS, stateless grinding is done by iterating `PRF_msg_ctr(SK.prf, ..., ctr, m)` to produce new `R` values;
-- then `H_msg_fors(...)` is evaluated on that `R`.
+  - here `PRF_msg_ctr` is the counter-augmented version of `PRF_msg`: the signer mixes a trial counter `ctr` into the secret HMAC-based randomizer derivation so that each retry gets a fresh candidate `R`;
+- then `H_msg_fors(...)` is evaluated on that `R`;
+  - here `H_msg_fors` is the FORS-specific message hash: it turns `(R, m, PK.seed, PK.root, ADRS)` into the unified stateless digest from which both the FORS leaf indices and the hypertree-routing bits are extracted.
 
 So unlike stateful WOTS+C:
 
@@ -798,7 +800,7 @@ The stateful side uses an **unbalanced XMSS** tree, called UXMSS.
 The tree is intentionally skewed so that:
 
 - the first few signatures are very small;
-- signature size grows roughly with the signature counter `q`.
+- signature size grows roughly with the signature counter `q` (the stateful leaf index / "which one-time key are we consuming next?" counter).
 
 This is tailored to the "most wallets sign rarely" intuition.
 
@@ -905,6 +907,13 @@ recovery mode:
 ```
 
 More detailed stateless signing flow:
+
+Here:
+
+- `tree_idx` means which XMSS tree inside a hypertree layer is being used;
+- `leaf_idx` means which WOTS leaf inside that XMSS tree is being used.
+
+Those indices are parsed out of the unified stateless digest together with the FORS indices.
 
 ```text
 user message m
@@ -1183,6 +1192,7 @@ This matters because:
 
 - current SHRINCS is not naturally aligned with arithmetic secret-sharing MPC;
 - the favorable MPC results in `2290.pdf` are for AO hashes such as Poseidon2, not for SHA-256;
+  - here "AO hash" means **arithmetization-oriented hash**, i.e. a hash designed to be cheap inside arithmetic circuits and secret-sharing MPC;
 - for current SHRINCS, boolean / mixed / garbled-circuit style MPC is the more natural backend.
 
 ### 2. The stateful path is much more threshold-friendly than the stateless path
@@ -1594,7 +1604,9 @@ This keeps a few-time stateless layer, but changes the concrete construction.
 From `2203.pdf`:
 
 - PORS+FP can produce shorter signatures than FORS+C;
+  - `PORS+FP` stands for **PRNG to Obtain a Random Subset with Forced Pruning**;
 - it uses one larger tree and compressed authentication data via Octopus;
+  - `Octopus` is the path-compression procedure that merges the authentication data for many opened leaves into one smaller combined node set;
 - it requires a more complex hash-to-subset mapping and grinding condition.
 
 `2203.pdf`'s example parameter sets for `2^20` signatures show that WOTS+C + PORS+FP can be noticeably smaller than WOTS+C + FORS+C, but with significantly higher expected grinding.
@@ -1646,6 +1658,7 @@ Candidates discussed in the sources include:
 
 - huge improvement for arithmetic secret-sharing MPC;
 - much better alignment with Beaver-triple style preprocessing;
+  - "Beaver-triple preprocessing" means the standard arithmetic-MPC approach where the expensive correlated randomness for future multiplications is prepared offline;
 - the whole system becomes more "native" to the existing arithmetic MPC world.
 
 #### Cost
@@ -1784,7 +1797,8 @@ This is really a "SHRINCS-v2" idea.
 
 The message from `2290.pdf` is important:
 
-- stateful generalized-XMSS / LeanSig-style schemes with AO hashes are much more promising for threshold MPC than SPHINCS+-style stateless designs.
+- stateful generalized-XMSS / LeanSig-style schemes with AO hashes are much more promising for threshold MPC than SPHINCS+-style stateless designs;
+  - here `LeanSig` refers to the recent family of stateful generalized-XMSS-style hash-based signatures built to be much friendlier to threshold MPC than stateless SPHINCS-style designs.
 
 That suggests a possible conclusion:
 
@@ -2123,13 +2137,13 @@ Current SHRINCS is SHA-256 centric, so the natural backend is:
 Frameworks worth using as research vehicles:
 
 - MP-SPDZ
-- EMP / malicious 2PC style tools
+- EMP / malicious 2PC (two-party computation) style tools
 - MOTION
 - SCALE-MAMBA
 
 But there is an important caveat:
 
-- many practical MPC stacks use classical OT / AES-based components out of the box.
+- many practical MPC stacks use classical OT (oblivious transfer) / AES-based components out of the box.
 - that is fine for benchmarking and architecture work, but **not enough** for your final security target.
 
 ## For A Future MPC-Oriented Variant
@@ -2162,7 +2176,8 @@ Important warning:
 So the final engineering target should be:
 
 - **research and benchmark** with existing MPC frameworks first;
-- then **replace the base OT / PRG / correlation generation path** with PQ-secure components before calling the system final.
+- then **replace the base OT / PRG / correlation generation path** with PQ-secure components before calling the system final;
+  - here `PRG` means the pseudorandom generator layer used to stretch seeds into the correlated randomness consumed by the MPC engine.
 
 The web references above show that PQ-secure OT exists, including malicious-secure directions, but plugging that into the practical MPC stack is a nontrivial work package.
 
@@ -2224,7 +2239,7 @@ Design a malicious-secure setup that outputs:
 - public `PK.seed`
 - public `PK.root`
 - per-party shares of all stateful WOTS chain intermediates
-- public or cached UXMSS auth data for each `q`
+- public or cached UXMSS authentication-path data for each `q`
 
 The setup should also produce:
 
@@ -2243,7 +2258,8 @@ Target protocol:
 4. Each signer verifies the public transcript locally.
 5. Each signer releases only the shares needed for `(message, q, ctr)`.
 6. Coordinator reconstructs the standard SHRINCS signature.
-7. If anything fails after reservation, burn `q`.
+7. If anything fails after reservation, burn `q`;
+   - meaning: permanently mark that leaf index / one-time slot as consumed and never reuse it.
 
 This is where the FROST-like user experience should come from.
 
@@ -2327,7 +2343,7 @@ If I had to choose one path today, it would be:
 
 ## Items That Deserve Human Attention
 
-- Is a setup / DKG time above 1 minute acceptable if signing stays below 1 minute?
+- Is a setup / DKG (distributed key generation) time above 1 minute acceptable if signing stays below 1 minute?
 - Must the threshold construction preserve the current public key and signature format exactly?
 - Is thresholdizing only the stateful path acceptable for the first milestone?
 - Is honest-majority security acceptable, or must the design tolerate dishonest majority?
