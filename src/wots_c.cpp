@@ -112,6 +112,64 @@ namespace WOTS_C
         }
     }
 
+    void wots_chain_cache(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, unsigned char* out)
+    {
+        uint32_t wots_hash, wots_pk, wots_prf_type, h_msg_type;
+        resolve_wots_types(sf, wots_hash, wots_pk, wots_prf_type, h_msg_type);
+        (void)wots_pk;
+        (void)h_msg_type;
+
+        for (uint32_t i = 0; i < L; i++)
+        {
+            setTypeAndClear(adrs, wots_prf_type);
+            setKeyPairAddress(adrs, keypair);
+            setChainAddress(adrs, i);
+
+            auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+            ctx = sha256_add_to_ctx(ctx, sk_seed, N);
+
+            unsigned char current[N];
+            sha256_finalize(ctx, current);
+            memcpy(out + (i * W) * N, current, N);
+
+            setTypeAndClear(adrs, wots_hash);
+            setKeyPairAddress(adrs, keypair);
+            setChainAddress(adrs, i);
+
+            for (uint32_t step = 1; step < W; step++)
+            {
+                setHashAddress(adrs, step - 1);
+                auto chain_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+                chain_ctx = sha256_add_to_ctx(chain_ctx, current, N);
+                sha256_finalize(chain_ctx, current);
+                memcpy(out + (i * W + step) * N, current, N);
+            }
+        }
+    }
+
+    unsigned char* wots_public_key_from_endpoints(const unsigned char* endpoints, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf)
+    {
+        uint32_t wots_hash, wots_pk, wots_prf_type, h_msg_type;
+        resolve_wots_types(sf, wots_hash, wots_pk, wots_prf_type, h_msg_type);
+        (void)wots_hash;
+        (void)wots_prf_type;
+        (void)h_msg_type;
+
+        setTypeAndClear(adrs, wots_pk);
+        setKeyPairAddress(adrs, keypair);
+
+        auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+        for (uint32_t i = 0; i < L; i++)
+        {
+            ctx = sha256_add_to_ctx(ctx, endpoints + i * N, N);
+        }
+
+        unsigned char* res = new unsigned char[N];
+        sha256_finalize(ctx, res);
+
+        return res;
+    }
+
     unsigned char* wots_signature_from_parts(const unsigned char* r, uint32_t ctr, const unsigned char* chain_values)
     {
         unsigned char* sig = new unsigned char[WOTS_SIGN_LEN];
@@ -126,45 +184,16 @@ namespace WOTS_C
 
     unsigned char* wots_pk_gen(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf)
     {
-        uint32_t WOTS_HASH, WOTS_PK, WOTS_PRF_TYPE, H_MSG_TYPE;
-        resolve_wots_types(sf, WOTS_HASH, WOTS_PK, WOTS_PRF_TYPE, H_MSG_TYPE);
-
-        unsigned char pk[L][N];
-        uint32_t steps = W - 1;
+        std::vector<unsigned char> cache(L * W * N);
+        std::vector<unsigned char> endpoints(L * N);
+        wots_chain_cache(sk_seed, hash_ctx, adrs, keypair, sf, cache.data());
 
         for (uint32_t i = 0; i < L; i++)
         {
-            setTypeAndClear(adrs, WOTS_PRF_TYPE);
-            setKeyPairAddress(adrs, keypair);
-            setChainAddress(adrs, i);
-            
-            auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
-            ctx = sha256_add_to_ctx(ctx, sk_seed, N);
-
-            unsigned char sk_i[N];
-            sha256_finalize(ctx, sk_i);
-
-            setTypeAndClear(adrs, WOTS_HASH);
-            setKeyPairAddress(adrs, keypair);
-            setChainAddress(adrs, i);
-
-            chain(sk_i, 0, steps, hash_ctx, adrs, pk[i]);
-        }
-        
-        setTypeAndClear(adrs, WOTS_PK);
-        setKeyPairAddress(adrs, keypair);
-
-        auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
-
-        for(auto i : pk) 
-        {
-            ctx = sha256_add_to_ctx(ctx, i, N);
+            memcpy(endpoints.data() + i * N, cache.data() + (i * W + (W - 1)) * N, N);
         }
 
-        unsigned char* res = new unsigned char[N];
-        sha256_finalize(ctx, res);
-
-        return res;
+        return wots_public_key_from_endpoints(endpoints.data(), hash_ctx, adrs, keypair, sf);
     }
 
     uint32_t wots_grind(const unsigned char* message, uint32_t message_len, const unsigned char* pk_seed, unsigned char* adrs, uint32_t keypair, unsigned char* msg_out, bool sf)

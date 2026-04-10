@@ -3,6 +3,7 @@
 #include <filesystem>
 #include <unistd.h>
 #include "shrincs.h"
+#include "mpc/stateful_setup.h"
 #include "mpc/state_store.h"
 
 using namespace SHRINCS;
@@ -41,6 +42,36 @@ TEST(WOTSTest, SignVerify) {
     delete[] signature;
     delete[] pkey;
     delete[] ex_pkey;
+}
+
+TEST(WOTSTest, PublicKeyFromEndpointsMatchesDirectGeneration) {
+    unsigned char sk_seed[N];
+    unsigned char pk_seed[N];
+    unsigned char* adrs = new unsigned char[32]();
+
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed, N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+    std::vector<unsigned char> cache(L * W * N);
+    std::vector<unsigned char> endpoints(L * N);
+
+    WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, 10, true, cache.data());
+    for (uint32_t i = 0; i < L; i++) {
+        memcpy(endpoints.data() + i * N, cache.data() + (i * W + (W - 1)) * N, N);
+    }
+
+    auto pkey_from_endpoints = WOTS_C::wots_public_key_from_endpoints(endpoints.data(), hash_ctx, adrs, 10, true);
+    auto direct_pkey = WOTS_C::wots_pk_gen(sk_seed, hash_ctx, adrs, 10, true);
+
+    EXPECT_TRUE(memcmp(pkey_from_endpoints, direct_pkey, N) == 0);
+
+    delete[] adrs;
+    delete[] pkey_from_endpoints;
+    delete[] direct_pkey;
 }
 
 TEST(XMSSTest, SignVerify) {
@@ -255,6 +286,78 @@ TEST(StateStoreTest, RejectsConcurrentOrOutOfOrderReservations) {
     EXPECT_NO_THROW(store.reserve("sid-2", 2, "a2"));
 
     std::filesystem::remove(path);
+}
+
+TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+
+    auto artifacts = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
+
+    EXPECT_TRUE(memcmp(artifacts.sf.data(), sk.sf.data(), N) == 0);
+    EXPECT_TRUE(memcmp(artifacts.sl.data(), sk.sl.data(), N) == 0);
+    EXPECT_TRUE(memcmp(artifacts.pk.seed.data(), pk.seed.data(), N) == 0);
+    EXPECT_TRUE(memcmp(artifacts.pk.root.data(), pk.root.data(), N) == 0);
+}
+
+TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+    auto artifacts = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
+
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x5A);
+    state.q = 14;
+
+    auto direct_signature = shrincs_sign_stateful(message, sk, state);
+    uint32_t q = state.q;
+
+    unsigned char opt_rand[N];
+    memcpy(opt_rand, pk.seed.data(), N);
+
+    unsigned char r[R_LEN];
+    prf_msg(sk.prf.data(), pk.seed.data(), opt_rand, message.data(), message.size(), false, 0, R_LEN, r);
+
+    unsigned char* adrs = new unsigned char[32]();
+
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+    setLayerAddress(adrs, 0);
+    setTreeAddress(adrs, 0, 0);
+
+    unsigned char digest[N];
+    unsigned char msg_digits[L];
+    uint32_t ctr;
+    WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs, q, true, false, digest, &ctr, msg_digits);
+
+    unsigned char chain_values[L * N];
+    MPC::copy_stateful_signature_chain_values(artifacts.stateful_chain_cache, q, msg_digits, chain_values);
+
+    auto cached_signature = shrincs_sign_stateful_from_precomputed(
+        message,
+        artifacts.pk,
+        artifacts.sl.data(),
+        q,
+        r,
+        chain_values,
+        artifacts.stateful_auth_cache.data() + MPC::stateful_auth_cache_offset(q));
+
+    uint32_t sig_len = N + WOTS_SIGN_LEN + MPC::stateful_auth_length(q) * N;
+    EXPECT_EQ(memcmp(direct_signature, cached_signature, sig_len), 0);
+
+    delete[] adrs;
+    delete[] direct_signature;
+    delete[] cached_signature;
 }
 
 TEST(SHRINCSTest, StatefulSignVerify) {
