@@ -135,18 +135,37 @@ Follow-up:
 - later, add explicit key identifiers to the state log so reuse can be detected
   more precisely.
 
+### 9. Use fixed-size binary files for the simulator persistence layer
+
+Decision:
+
+- persist the local simulator state as a small set of fixed-layout binary files
+  (`party0.bin`, `party1.bin`, `public.bin`) plus per-party append-only logs.
+
+Reason:
+
+- it keeps round-trip loading simple and deterministic;
+- it avoids bringing in a serialization dependency before the real MPC backend;
+- it is sufficient for the current single-version PoC.
+
+Follow-up:
+
+- if the persisted format starts changing often, add a versioned header before
+  exposing it beyond local research use.
+
 ## Next Implementation Steps
 
-1. Bind state-log reservations to the signing transcript hash, not only
-   `H(message)`.
-2. Add cache-entry commitments for the released `(q, chain, step)` values.
-3. Add a small tool or binary that runs the local simulator from the command
-   line for setup/sign/replay.
+1. Add a `replay` or `inspect` command to the local simulator CLI so a saved
+   setup directory can be audited without signing.
+2. Add explicit key identifiers to the state log and persisted setup directory.
+3. Introduce a narrow `secure_kernels` interface so the current cleartext
+   simulator backend can be swapped for a real MPC backend cleanly.
 4. Start the minimal MPC backend around:
    - dealerless seed generation,
    - online `secure_prf_msg`,
    - offline chain-batch generation.
-5. Add remote helper scripts so sync/build/test on `shrinks-dev` is one command.
+5. Add malicious-fault tests for wrong chain-value shares and stale transcript
+   hashes.
 
 ## Remote Work Notes
 
