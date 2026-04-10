@@ -188,6 +188,39 @@ This matters because otherwise two different places in the scheme could accident
 
 In SHRINCS the tweak is represented by the address structure `ADRS`.
 
+In this document you will see both:
+
+- `Th(...)` in generic literature-style explanations;
+- `Tw(...)` in the SHRINCS-specific formulas.
+
+They mean the same kind of object here: a tweakable hash call. The notation changes, but the idea does not.
+
+What matters operationally is where `Tw` gets used. In SHRINCS it is the "hash with context" that appears in many places:
+
+- each step of a WOTS chain;
+- compression of all WOTS chain endpoints into one WOTS public key;
+- hashing children into Merkle-tree internal nodes;
+- compression of FORS roots;
+- final combination of the stateful and stateless roots into `PK.root`.
+
+So a good way to think about `Tw` is:
+
+- it is not one special subroutine used in one corner of the scheme;
+- it is the main contextual hash operator that glues the whole construction together.
+
+ASCII picture:
+
+```text
+same SHA-256 core, different tweaks / addresses:
+
+  Tw(PK.seed, ADRS_for_chain_step,   x)  -> advance one WOTS chain step
+  Tw(PK.seed, ADRS_for_wots_pk,      ...) -> compress WOTS endpoints
+  Tw(PK.seed, ADRS_for_tree_node,    L||R) -> hash Merkle children
+  Tw(PK.seed, ADRS_for_root,         PK.sf || PK.sl) -> final public root
+
+the tweak says "what role is this hash call playing?"
+```
+
 ### 6. PRFs And Seed-Based Key Generation
 
 A real hash-based scheme does not want to store every chain start explicitly.
@@ -218,6 +251,57 @@ In SHRINCS, there are two different secret seeds with different jobs:
 - `SK.prf`: used to derive the randomizer `R` used in message hashing.
 
 That distinction becomes very important for threshold signing.
+
+At this point it is worth explaining what the randomizer `R` actually is.
+
+`R` is a per-signature value mixed into the message hash before the message is encoded into WOTS or FORS positions.
+
+So instead of thinking:
+
+- "the scheme signs `H(m)`",
+
+it is better to think:
+
+- "the scheme signs a randomized digest derived from `(R, m, PK.seed, PK.root, ...)`".
+
+Why do this?
+
+- it reduces the scheme's reliance on raw collision-style reasoning about the message hash;
+- it makes the signed digest depend on a fresh per-signature value;
+- it gives the signer a handle for grinding in constructions such as WOTS+C and FORS+C.
+
+In particular, `R` is not just decoration.
+
+It changes which digest is signed.
+
+That means two signatures on the same human-readable message can, in general, legitimately produce different internal digests because they used different `R` values.
+
+Another good mental model is:
+
+- `R` plays a role somewhat analogous to a nonce or salt in the hashing stage;
+- but unlike a Schnorr nonce, it is not part of an algebraic response equation;
+- it is simply part of the data fed into the hash that defines what is being signed.
+
+In SHRINCS, the verifier usually sees `R` inside the signature, recomputes the same randomized digest, and then verifies from there.
+
+ASCII picture:
+
+```text
+without randomization:
+
+  message m  ------> digest
+
+with randomization:
+
+  message m
+      ^
+      |
+      R   (chosen / derived fresh for this signature)
+      |
+      +-------> randomized digest
+
+same message, different R  => potentially different internal digest
+```
 
 ### 7. What SHRINCS Actually Uses As Hashes And PRFs
 
@@ -336,14 +420,36 @@ That distinction decides whether threshold signing is plausible or hopeless.
 
 SHRINCS uses a particularly important WOTS+C structure.
 
+The two hash names in this subsection have different jobs:
+
+- `H_msg(...)` is the hash that binds the actual message being signed.
+  It mixes the message `m` with the randomizer `R` and public context such as
+  `PK.seed`, `PK.root`, and `ADRS`, and outputs the first randomized digest.
+- `H_grind(...)` is the public "try another candidate" hash used only for the
+  WOTS+C constant-sum search. It takes that first digest, adds a public counter
+  `ctr`, and produces a candidate value that will later be interpreted as
+  base-`w` digits.
+
+So the mental model is:
+
+- `H_msg` answers: "what message-dependent digest are we trying to sign?"
+- `H_grind` answers: "for this digest, which public counter value gives a
+  valid WOTS+C encoding?"
+
 For ordinary user messages, stateful WOTS+C signing goes in two phases:
 
-1. Compute a randomized digest:
+1. Compute the first randomized, message-binding digest:
    - `digest = H_msg(ADRS, R, PK.seed, PK.root, m)`
-2. Grind publicly on that digest:
+2. Run a public countered search on that digest:
    - `grind_out = H_grind(ADRS, PK.seed, digest, ctr)`
    - convert `grind_out` to base-`w`
    - accept if the target-sum condition holds
+
+In other words:
+
+- `H_msg` is about the message;
+- `H_grind` is about finding a valid WOTS+C representation of that message
+  digest.
 
 This is a crucial design fact.
 
