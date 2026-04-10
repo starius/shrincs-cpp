@@ -38,11 +38,49 @@ Important clarification:
   - a narrow `secure_kernels` interface intended for a future real backend,
   - pinned local dependency sources plus remote bootstrap scripts for `liboqs`
     and `libOTe`,
-  - and a standalone remote OT smoke test proving that the current
-    `libOTe` `MR_KYBER + KOS` stack builds, links, and runs from this repo.
+  - a standalone remote OT smoke test proving that the current
+    `libOTe` `MR_KYBER + KOS` stack builds, links, and runs from this repo,
+  - and an explicit fixed-layout helper for the current stateful `prf_msg`
+    kernel.
 
 So the project is past "just notes", but it is still **preparatory infrastructure plus
 cleartext-backed protocol simulation**, not full MPC.
+
+## Progress Summary
+
+As of 2026-04-10, the implementation status is:
+
+- `DONE`: Phase 1 refactors;
+- `DONE`: Phase 2 local 2-party simulator;
+- `PARTIAL`: Phase 0 target freeze;
+- `PARTIAL`: Phase 3 online-kernel preparation;
+- `PARTIAL`: Phase 4 offline chain-cache preparation;
+- `PARTIAL`: Phase 5 dealerless setup flow in cleartext-backed form;
+- `PARTIAL`: Phase 6 end-to-end stateful signing in simulator form;
+- `PARTIAL`: Phase 7 malicious-fault hardening;
+- `OPEN`: Phase 8 performance work;
+- `PARTIAL`: Phase 9 developer tooling / nix support.
+
+The most important delivered items since the earlier plan draft are:
+
+- validated remote `libOTe` `MR_KYBER + KOS` OT smoke testing;
+- pinned local dependency source management and remote bootstrap scripts;
+- explicit decomposition of the current stateful `prf_msg` call into a fixed
+  two-block SHA-256 kernel.
+
+## Immediate Next Steps
+
+The next concrete implementation steps are:
+
+1. prototype the first real `secure_prf_msg(...)` backend behind
+   `secure_kernels`;
+2. use the fixed two-block `prf_msg` helper as the exact online-kernel
+   boundary;
+3. choose the first secure evaluation path:
+   - fixed SHA-256 circuit evaluation, or
+   - a `libOTe`-based triple / GMW-style path;
+4. add real-kernel benchmarking and broader stale-session / replay / wrong-share
+   fault tests once that backend exists.
 
 ## Scope And Non-Goals
 
@@ -752,6 +790,8 @@ Current status:
 - `DONE`: `SHRINCS_L` chosen for the current work;
 - `DONE`: current repo `prf_msg` semantics explicitly frozen for the PoC;
 - `DONE`: the local simulator path constrains messages to 32 bytes;
+- `DONE`: the current stateful `prf_msg` kernel shape is now captured explicitly
+  in code as a fixed two-block layout helper;
 - `PARTIAL`: direct comparison tests exist for `prf_msg`, stateful setup artifacts,
   auth paths, and full signatures, but this is not yet a standalone golden-vector set.
 
@@ -821,6 +861,8 @@ Current status:
 - `DONE`: the `secure_kernels` seam exists;
 - `DONE`: cleartext `secure_prf_msg(...)` oracle exists behind that seam;
 - `DONE`: direct comparison test against cleartext `prf_msg` exists;
+- `DONE`: the current stateful `prf_msg` call shape is decomposed explicitly in
+  code into one partly-secret block and one fully public block;
 - `DONE`: a standalone remote OT smoke test validates `libOTe`
   `MR_KYBER + KOS` as a reproducible malicious/PQ OT substrate on `shrinks-dev`;
 - `OPEN`: no malicious 2PC backend yet;
