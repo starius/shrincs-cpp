@@ -35,7 +35,11 @@ Important clarification:
   - a disk-backed local 2-party simulator,
   - persistent setup/signing state,
   - commitment and transcript checks,
-  - and a narrow `secure_kernels` interface intended for a future real backend.
+  - a narrow `secure_kernels` interface intended for a future real backend,
+  - pinned local dependency sources plus remote bootstrap scripts for `liboqs`
+    and `libOTe`,
+  - and a standalone remote OT smoke test proving that the current
+    `libOTe` `MR_KYBER + KOS` stack builds, links, and runs from this repo.
 
 So the project is past "just notes", but it is still **preparatory infrastructure plus
 cleartext-backed protocol simulation**, not full MPC.
@@ -646,9 +650,12 @@ For v0, the target is **malicious security with abort**, not robustness.
   - for `ML-KEM` / `ML-DSA` if needed;
   - also useful for transport/auth experiments.
 - `boost`
-  - likely needed by libOTe networking.
+  - optional;
+  - not needed by the current no-Boost `coproto::LocalAsyncSocket` smoke path.
 - `libsodium`
-  - likely useful or required by some libOTe base-OT build paths.
+  - optional;
+  - useful for alternate libOTe base-OT paths, but not needed by the current
+    `MR_KYBER` build.
 
 ### Dependencies I would avoid on the critical path
 
@@ -674,8 +681,8 @@ This project should be easy to put under `flake.nix`.
 - local build/test:
   - `openssl.dev`
   - `gtest`
-  - `boost`
-  - `libsodium`
+  - optional: `boost`
+  - optional: `libsodium`
 - PQ/MPC:
   - `liboqs` if packaged in the pinned nixpkgs;
   - otherwise as a flake input or vendored source;
@@ -814,7 +821,10 @@ Current status:
 - `DONE`: the `secure_kernels` seam exists;
 - `DONE`: cleartext `secure_prf_msg(...)` oracle exists behind that seam;
 - `DONE`: direct comparison test against cleartext `prf_msg` exists;
+- `DONE`: a standalone remote OT smoke test validates `libOTe`
+  `MR_KYBER + KOS` as a reproducible malicious/PQ OT substrate on `shrinks-dev`;
 - `OPEN`: no malicious 2PC backend yet;
+- `OPEN`: no secure `prf_msg` protocol is implemented on top of that OT substrate yet;
 - `OPEN`: no networked benchmark yet.
 
 ### Phase 4: Implement Stateful Chain Precomputation `PARTIAL`
@@ -947,6 +957,7 @@ Current status:
 
 - `DONE`: `flake.nix`;
 - `DONE`: remote helper scripts for sync/test on `shrinks-dev`;
+- `DONE`: remote helper scripts for dependency bootstrap and OT smoke testing;
 - `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
 - `OPEN`: no CI job yet.
 

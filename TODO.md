@@ -194,21 +194,64 @@ Follow-up:
 - if the public-key encoding changes later, keep the `key_id` derivation stable
   or version it explicitly.
 
+### 12. Use `libOTe` `MR_KYBER + KOS` as the first real OT spike
+
+Decision:
+
+- use `libOTe` with:
+  - `MR_KYBER` for PQ base OT,
+  - `KOS` for malicious OT extension,
+  - and the no-Boost local-socket path for the first repo-integrated spike.
+
+Reason:
+
+- it is the narrowest upstream-supported path that satisfies the current
+  malicious-security and PQ-OT requirements;
+- it builds cleanly on `shrinks-dev` without dragging in `boost` or `libsodium`;
+- it is a better first integration target than starting with a custom
+  `liboqs` fork before we have even proven the OT stack from this repo.
+
+Follow-up:
+
+- once `secure_prf_msg(...)` is being integrated for real, reevaluate whether to
+  keep `MR_KYBER` or swap the base-OT layer to explicit `ML-KEM` via `liboqs`.
+
+### 13. Validate the OT substrate as a standalone repo-local smoke test first
+
+Decision:
+
+- add a standalone `tools/mpc_ot_smoke` target and a remote runner before
+  wiring any of the OT stack into `secure_kernels`.
+
+Reason:
+
+- it separates "does this dependency stack actually build, link, and run from
+  our repo?" from the much harder problem of designing a secure `prf_msg` 2PC;
+- it gives a repeatable remote check for the chosen malicious/PQ OT substrate;
+- it keeps backend integration failures easier to localize.
+
+Follow-up:
+
+- reuse the same dependency/bootstrap path when the first `libOTe`-backed
+  `secure_prf_msg(...)` backend starts.
+
 ## Next Implementation Steps
 
-1. Start the minimal MPC backend behind `secure_kernels`, beginning with:
-   - dealerless seed generation,
-   - online `secure_prf_msg`,
-   - offline chain-batch generation.
-2. Add malicious-fault tests for stale transcript hashes and log mismatch cases
+1. Start the first real `secure_prf_msg(...)` backend design behind
+   `secure_kernels`, using the now-validated `libOTe` dependency path.
+2. Decide the secure evaluation strategy for `prf_msg` itself:
+   - garbled circuit,
+   - binary GMW,
+   - or another small custom 2PC construction.
+3. Add a local two-party `libOTe` harness that can drive the future backend from
+   one process before introducing multi-process transport complexity.
+4. Add malicious-fault tests for stale transcript hashes and log mismatch cases
    across parties.
-3. Add a stronger `replay` mode to the CLI that checks a saved signature against
+5. Add a stronger `replay` mode to the CLI that checks a saved signature against
    the logged session metadata, not just the public key.
-4. Add dependency/bootstrap scripts for the first real backend attempt
-   (`libOTe`, PQ base OT, and any transport support).
-5. Add malicious-fault tests for wrong chain-value shares and stale transcript
+6. Add malicious-fault tests for wrong chain-value shares and stale transcript
    hashes.
-6. Decide whether the first real backend attempt should target only
+7. Decide whether the first real backend attempt should target only
    `secure_prf_msg` or both `secure_prf_msg` and offline chain-cache generation
    in the same branch.
 
@@ -225,3 +268,6 @@ Follow-up:
   - `libgtest-dev`
   - `git`
   - `rsync`
+  - pinned `liboqs` build under `/root/shrincs-cpp/.deps`
+  - pinned `libOTe`/`cryptoTools`/`coproto`/`macoro` install under
+    `/root/shrincs-cpp/.deps/libote`
