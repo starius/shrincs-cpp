@@ -46,6 +46,20 @@ namespace MPC
         {
             return status == SessionStatus::CONSUMED || status == SessionStatus::BURNED;
         }
+
+        SessionRecord& require_reserved_session(std::vector<SessionRecord>& sessions, const std::optional<size_t>& index)
+        {
+            if (!index.has_value())
+            {
+                throw std::runtime_error("Unknown session id");
+            }
+            if (sessions[*index].status != SessionStatus::RESERVED)
+            {
+                throw std::runtime_error("Only reserved sessions can be updated");
+            }
+
+            return sessions[*index];
+        }
     }
 
     StatefulSigningStore::StatefulSigningStore(const std::string& log_path) : log_path_(log_path)
@@ -79,41 +93,45 @@ namespace MPC
             throw std::runtime_error("Reservation must use the next available q");
         }
 
-        SessionRecord record{sid, q, message_hash, SessionStatus::RESERVED};
+        SessionRecord record{sid, q, message_hash, std::nullopt, SessionStatus::RESERVED};
         append_line(status_to_string(record.status) + " " + sid + " " + std::to_string(q) + " " + message_hash);
         sessions_.push_back(record);
+    }
+
+    void StatefulSigningStore::bind_transcript(const std::string& sid, const std::string& transcript_hash)
+    {
+        if (transcript_hash.empty())
+        {
+            throw std::runtime_error("Transcript hash must not be empty");
+        }
+
+        auto index = find_session_index(sid);
+        auto& session = require_reserved_session(sessions_, index);
+        if (session.transcript_hash.has_value())
+        {
+            throw std::runtime_error("Transcript hash already bound");
+        }
+
+        append_line("transcript " + sid + " " + transcript_hash);
+        session.transcript_hash = transcript_hash;
     }
 
     void StatefulSigningStore::consume(const std::string& sid)
     {
         auto index = find_session_index(sid);
-        if (!index.has_value())
-        {
-            throw std::runtime_error("Unknown session id");
-        }
-        if (sessions_[*index].status != SessionStatus::RESERVED)
-        {
-            throw std::runtime_error("Only reserved sessions can be consumed");
-        }
+        auto& session = require_reserved_session(sessions_, index);
 
         append_line(status_to_string(SessionStatus::CONSUMED) + " " + sid);
-        sessions_[*index].status = SessionStatus::CONSUMED;
+        session.status = SessionStatus::CONSUMED;
     }
 
     void StatefulSigningStore::burn(const std::string& sid)
     {
         auto index = find_session_index(sid);
-        if (!index.has_value())
-        {
-            throw std::runtime_error("Unknown session id");
-        }
-        if (sessions_[*index].status != SessionStatus::RESERVED)
-        {
-            throw std::runtime_error("Only reserved sessions can be burned");
-        }
+        auto& session = require_reserved_session(sessions_, index);
 
         append_line(status_to_string(SessionStatus::BURNED) + " " + sid);
-        sessions_[*index].status = SessionStatus::BURNED;
+        session.status = SessionStatus::BURNED;
     }
 
     uint32_t StatefulSigningStore::next_q() const
@@ -172,15 +190,14 @@ namespace MPC
             }
 
             std::istringstream parser(line);
-            std::string status_str;
-            parser >> status_str;
-            SessionStatus status = status_from_string(status_str);
-
-            if (status == SessionStatus::RESERVED)
+            std::string op;
+            parser >> op;
+            if (op == "reserved")
             {
                 SessionRecord record;
                 parser >> record.sid >> record.q >> record.message_hash;
-                record.status = status;
+                record.transcript_hash = std::nullopt;
+                record.status = SessionStatus::RESERVED;
 
                 if (record.sid.empty() || record.message_hash.empty() || parser.fail())
                 {
@@ -202,6 +219,28 @@ namespace MPC
                 sessions_.push_back(record);
                 continue;
             }
+            if (op == "transcript")
+            {
+                std::string sid;
+                std::string transcript_hash;
+                parser >> sid >> transcript_hash;
+                if (sid.empty() || transcript_hash.empty() || parser.fail())
+                {
+                    throw std::runtime_error("Malformed transcript line in state log");
+                }
+
+                auto index = find_session_index(sid);
+                auto& session = require_reserved_session(sessions_, index);
+                if (session.transcript_hash.has_value())
+                {
+                    throw std::runtime_error("State log repeats a transcript binding");
+                }
+
+                session.transcript_hash = transcript_hash;
+                continue;
+            }
+
+            SessionStatus status = status_from_string(op);
 
             std::string sid;
             parser >> sid;

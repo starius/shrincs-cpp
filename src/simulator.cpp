@@ -151,6 +151,18 @@ namespace MPC
                 &result.ctr,
                 result.msg_digits.data());
 
+            SigningTranscript transcript{};
+            transcript.sid = sid;
+            transcript.q = result.q;
+            transcript.message = message;
+            transcript.r = result.r;
+            transcript.digest = result.digest;
+            transcript.ctr = result.ctr;
+            transcript.msg_digits = result.msg_digits;
+            result.transcript_hash = signing_transcript_hash_hex(transcript);
+            store0.bind_transcript(sid, result.transcript_hash);
+            store1.bind_transcript(sid, result.transcript_hash);
+
             std::vector<unsigned char> party0_chain_values(L * N);
             std::vector<unsigned char> party1_chain_values(L * N);
             copy_stateful_signature_chain_values(
@@ -166,16 +178,6 @@ namespace MPC
 
             std::vector<unsigned char> chain_values(L * N);
             xor_vectors(party0_chain_values, party1_chain_values, chain_values.data());
-
-            SigningTranscript transcript{};
-            transcript.sid = sid;
-            transcript.q = result.q;
-            transcript.message = message;
-            transcript.r = result.r;
-            transcript.digest = result.digest;
-            transcript.ctr = result.ctr;
-            transcript.msg_digits = result.msg_digits;
-            result.transcript_hash = signing_transcript_hash_hex(transcript);
 
             unsigned char* sig = SHRINCS::shrincs_sign_stateful_from_precomputed(
                 message,

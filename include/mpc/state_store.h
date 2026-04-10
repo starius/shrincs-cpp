@@ -20,6 +20,7 @@ namespace MPC
         std::string sid;
         uint32_t q;
         std::string message_hash;
+        std::optional<std::string> transcript_hash;
         SessionStatus status;
     };
 
@@ -29,6 +30,7 @@ namespace MPC
             explicit StatefulSigningStore(const std::string& log_path);
 
             void reserve(const std::string& sid, uint32_t q, const std::string& message_hash);
+            void bind_transcript(const std::string& sid, const std::string& transcript_hash);
             void consume(const std::string& sid);
             void burn(const std::string& sid);
 

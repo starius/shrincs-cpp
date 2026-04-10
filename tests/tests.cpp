@@ -274,6 +274,31 @@ TEST(StateStoreTest, BurnedSessionConsumesQ) {
     std::filesystem::remove(path);
 }
 
+TEST(StateStoreTest, BindTranscriptAndReload) {
+    auto path = unique_state_log_path("state-store-transcript");
+
+    {
+        MPC::StatefulSigningStore store(path);
+        store.reserve("sid-1", 1, "face");
+        store.bind_transcript("sid-1", "abcd1234");
+        ASSERT_TRUE(store.active_session().has_value());
+        ASSERT_TRUE(store.active_session()->transcript_hash.has_value());
+        EXPECT_EQ(*store.active_session()->transcript_hash, "abcd1234");
+        EXPECT_THROW(store.bind_transcript("sid-1", "zz"), std::runtime_error);
+        store.consume("sid-1");
+    }
+
+    {
+        MPC::StatefulSigningStore reloaded(path);
+        ASSERT_EQ(reloaded.sessions().size(), 1u);
+        ASSERT_TRUE(reloaded.sessions()[0].transcript_hash.has_value());
+        EXPECT_EQ(*reloaded.sessions()[0].transcript_hash, "abcd1234");
+        EXPECT_EQ(reloaded.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    }
+
+    std::filesystem::remove(path);
+}
+
 TEST(StateStoreTest, RejectsConcurrentOrOutOfOrderReservations) {
     auto path = unique_state_log_path("state-store-order");
 
@@ -435,6 +460,12 @@ TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
     MPC::StatefulSigningStore store1(party1_log);
     EXPECT_EQ(store0.next_q(), 2u);
     EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store0.sessions().size(), 1u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    ASSERT_TRUE(store0.sessions()[0].transcript_hash.has_value());
+    ASSERT_TRUE(store1.sessions()[0].transcript_hash.has_value());
+    EXPECT_EQ(*store0.sessions()[0].transcript_hash, first.transcript_hash);
+    EXPECT_EQ(*store1.sessions()[0].transcript_hash, first.transcript_hash);
 
     auto second = MPC::simulate_local_stateful_sign(setup, message, "sid-2");
     EXPECT_EQ(second.q, 2u);
