@@ -12,8 +12,9 @@ first-proof-of-concept focus on **2-of-2**, **dealerless**, **malicious
 security with abort**, and **post-quantum-secure OT/base-OT assumptions**.
 
 The repository now contains a **first real malicious-secure MPC backend for the
-online stateful `prf_msg` kernel**, but it is still an optional libOTe-backed
-tool target rather than the default repo backend.
+online stateful `prf_msg` kernel**. It is exposed through the shared
+`SecureKernels` seam as an optional libOTe-backed backend, while the default
+repo backend remains cleartext.
 
 ## Delivered Items
 
@@ -167,7 +168,23 @@ Meaning:
 - there is now a real malicious/PQ-backed implementation of the online secret
   kernel.
 
-### 10. Remote end-to-end stateful-sign smoke with the real online backend
+### 10. Real backend moved behind the shared `SecureKernels` seam
+
+Delivered:
+
+- optional core backend factory for the libOTe path;
+- `src/libote_prf_msg_gmw.cpp` and
+  [include/mpc/libote_prf_msg_gmw.h](/home/user/shrincs-cpp/include/mpc/libote_prf_msg_gmw.h);
+- the standalone libOTe tool now uses the same backend seam as the simulator
+  instead of carrying its own private backend class.
+
+Meaning:
+
+- the real backend is no longer isolated in a one-off tool;
+- any future libOTe-enabled simulator/setup/signing binary can reuse the same
+  `SecureKernels` interface already used by the cleartext path.
+
+### 11. Remote end-to-end stateful-sign smoke with the real online backend
 
 Delivered:
 
@@ -209,7 +226,7 @@ Validated on `shrinks-dev`:
 - `base_ot=MR_KYBER`
 - `backend=SilentOtTriple_GMW`
 - `prf_msg=ok`
-- about `400 ms` total latency in the current single-machine remote setup
+- about `371-401 ms` total latency in the current single-machine remote setup
 
 ### Remote end-to-end stateful-sign smoke passed
 
@@ -222,6 +239,17 @@ Validated on `shrinks-dev`:
   - transcript hash
   - standard serialized signature bytes.
 
+### Remote late-fault wrong-share smoke passed
+
+Validated on `shrinks-dev`:
+
+- corrupting a selected chain-cache share after setup causes:
+  - signature abort,
+  - both sessions marked `burned`,
+  - `q` advanced to `2`,
+  - transcript hash retained in both state logs because the fault is detected
+    after transcript binding.
+
 ## Main Conclusions
 
 ### 1. The project is past "notes only"
@@ -229,15 +257,14 @@ Validated on `shrinks-dev`:
 The repo now contains real protocol/state/tooling code, not just planning
 documents.
 
-### 2. The repo now has a real online MPC kernel, but it is not yet the default path
+### 2. The repo now has a real online MPC kernel behind the same seam as the simulator
 
 There is now a real malicious-secure online backend for `secure_prf_msg(...)`,
 validated remotely and exercised through an end-to-end stateful-sign smoke.
 
 What is still missing is:
 
-- moving that backend behind the main `secure_kernels` seam used by the default
-  simulator CLI;
+- a libOTe-enabled simulator/setup CLI target in the main tooling path;
 - extending real MPC beyond online `R` to the offline chain/cache path.
 
 ### 3. `libOTe` `MR_KYBER + KOS` is the correct first backend spike
@@ -278,7 +305,6 @@ different fixed-circuit backend.
 Not delivered yet:
 
 - a real secure offline chain-generation backend;
-- the real backend behind the default `secure_kernels` implementation;
 - networked benchmark numbers for the real MPC kernels beyond the current
   single-machine remote timings;
 - broader malicious-fault coverage beyond the current simulator/log/commitment
@@ -289,14 +315,15 @@ Not delivered yet:
 
 The next implementation step should be:
 
-1. move the optional libOTe `secure_prf_msg(...)` backend behind the main
-   `SecureKernels` seam;
+1. add a libOTe-enabled simulator/setup CLI target that uses the real backend;
 2. add broader benchmarking and malicious-fault coverage for that real backend;
 3. decide whether the next real-MPC branch should extend into offline
    chain-cache generation or pause for hardening/performance work first.
 
 ## Key Recent Commits
 
+- `a1ce9bf` `Move libOTe prf backend behind secure_kernels`
+- `6a2a43b` `Log secure_kernels backend integration decisions`
 - `649af65` `Add libOTe prf_msg backend spike tooling`
 - `e5a88e2` `Log libOTe backend spike decisions`
 - `ef02831` `Refresh MPC plan after real prf backend spike`

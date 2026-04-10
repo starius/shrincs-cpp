@@ -31,13 +31,15 @@ Important clarification:
 
 - there is now a **first real malicious-secure PQ backend for the online
   stateful `prf_msg` kernel**, but it currently lives in an optional
-  `libOTe`-backed tool target, not yet behind the default repo backend seam;
+  `libOTe`-backed build path and is exposed through the shared
+  `SecureKernels` seam, while the default repo backend remains cleartext;
 - what exists today is:
   - the refactored public/secret boundary,
   - a disk-backed local 2-party simulator,
   - persistent setup/signing state,
   - commitment and transcript checks,
-  - a narrow `secure_kernels` interface intended for a future real backend,
+  - a narrow `secure_kernels` interface now exercised by both the cleartext
+    backend and an optional real libOTe backend,
   - pinned local dependency sources plus remote bootstrap scripts for `liboqs`
     and `libOTe`,
   - a standalone remote OT smoke test proving that the current
@@ -46,6 +48,9 @@ Important clarification:
     kernel,
   - a standalone malicious `SilentOtTriple` + `MR_KYBER` GMW implementation of
     the current stateful `prf_msg`,
+  - an optional `SecureKernels` implementation backed by that real online
+    kernel,
+  - seam-level simulator fault tests for early `secure_prf_msg(...)` failure,
   - and a remote end-to-end stateful-sign smoke using that real online backend.
 
 So the project is past "just notes", but it is still **partial MPC**:
@@ -77,15 +82,16 @@ The most important delivered items since the earlier plan draft are:
   two-block SHA-256 kernel;
 - a standalone malicious `secure_prf_msg(...)` backend based on
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
+- that backend now exposed through the shared `SecureKernels` seam via an
+  optional factory;
 - a remote end-to-end stateful-sign smoke using that real online backend.
 
 ## Immediate Next Steps
 
 The next concrete implementation steps are:
 
-1. move the standalone malicious `secure_prf_msg(...)` backend behind the main
-   `secure_kernels` seam instead of keeping it only in the optional libOTe
-   target;
+1. add a libOTe-enabled simulator/setup CLI target that can use the real
+   backend without relying on the standalone smoke tool;
 2. add dedicated benchmark runs for:
    - standalone `prf_msg`,
    - end-to-end setup,
@@ -882,10 +888,11 @@ Current status:
   in the optional libOTe target;
 - `DONE`: that backend uses real `DefaultBaseOT`/`MR_KYBER` seeding plus
   malicious `SilentOtTriple` expansion;
+- `DONE`: the real backend is now exposed through the shared
+  `SecureKernels` seam via an optional factory;
 - `DONE`: remote standalone validation succeeded with
-  `prf_msg=ok` and about `401 ms` total latency on `shrinks-dev`;
-- `OPEN`: the real backend is not yet wired behind the default `secure_kernels`
-  implementation used by the main simulator CLI;
+  `prf_msg=ok` and about `371-401 ms` total latency on `shrinks-dev`;
+- `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend;
 - `OPEN`: no multi-host/LAN benchmark yet.
 
 ### Phase 4: Implement Stateful Chain Precomputation `PARTIAL`
@@ -962,6 +969,9 @@ Current status:
 - `DONE`: an optional remote libOTe target now completes a full simulator-backed
   stateful sign with the real online `R` backend and produces a standard
   SHRINCS signature;
+- `DONE`: the real online backend can now be injected through the same
+  `simulate_local_setup(...)` / `simulate_local_stateful_sign(...)` seam used by
+  the cleartext backend;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `PARTIAL`
@@ -983,7 +993,14 @@ Current status:
 - `DONE`: cache-commitment verification for released chain values;
 - `DONE`: transcript binding in the state log;
 - `DONE`: burn/consume log transitions;
-- `PARTIAL`: tampering tests exist for commitments and transcript binding;
+- `DONE`: explicit seam-level test coverage now exists for early
+  `secure_prf_msg(...)` failure, showing that `q` is burned before any
+  transcript hash is bound;
+- `DONE`: remote wrong-share smoke now validates the late-failure case, where
+  a burned session keeps its transcript hash because corruption is detected
+  after transcript binding;
+- `PARTIAL`: tampering tests exist for commitments, transcript binding, and
+  early/late fault separation;
 - `OPEN`: broader stale-session, rollback/replay, and wrong-share fault coverage is incomplete.
 
 ### Phase 8: Performance Pass `PARTIAL`
