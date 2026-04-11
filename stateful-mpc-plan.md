@@ -122,30 +122,40 @@ Recent validation completed on `shrinks-dev`:
 - remote test slices covering kernel/setup/simulator/persistence are passing
   after the setup seam refactor.
 
-Validation currently pending:
+Validation rerun on 2026-04-11 is now green:
 
-- the new chain-layout tests;
-- the new standalone libOTe stateful-leaf smoke;
-- and the hybrid `q=1` setup/sign path through the libOTe simulator backend.
-
-Validation rerun on 2026-04-11:
-
-- `ssh -o ConnectTimeout=5 shrinks-dev "echo ok"` succeeded, so the earlier
-  remote-reachability blocker is no longer current;
+- `ssh -o ConnectTimeout=5 shrinks-dev "echo ok"` succeeded;
 - `./tools/remote-test.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
-  now runs on `shrinks-dev`, but fails under ASan in
-  `MPCStatefulChainLayoutTest.StartAndStepLayoutsMatchCurrentChainCache`
-  at `tests/tests.cpp:608`;
-- the current failure shape strongly suggests that the new test allocates a
-  single-leaf `chain_cache` buffer but indexes it with the full-setup
-  `stateful_chain_cache_offset(...)` helper;
-- `./tools/remote-stateful-leaf-gmw-smoke.sh` currently fails to build
-  `src/libote_prf_msg_gmw.cpp` because `share_digest(...)` uses
-  `LibOteSha256DigestShares` without qualifying the `MPC::` namespace;
-- `./tools/remote-mpc-simulator-libote-smoke.sh` currently fails for the same
-  compile error in `src/libote_prf_msg_gmw.cpp`;
-- `./tools/remote-mpc-simulator-libote-faults.sh` is therefore still blocked by
-  that same libOTe build failure.
+  passed after fixing the chain-layout test coverage bug;
+- `./tools/remote-stateful-leaf-gmw-smoke.sh` passed with:
+  - `leaf_batch=ok`,
+  - `q=1`,
+  - `total_ms=14940`;
+- `./tools/remote-mpc-simulator-libote-smoke.sh` passed for the hybrid `q=1`
+  path with real offline stateful-leaf generation plus real online `prf_msg`;
+- `./tools/remote-mpc-simulator-libote-faults.sh` passed unchanged for:
+  - duplicate-`sid`,
+  - rollback mismatch,
+  - transcript-history mismatch,
+  - wrong-share burn;
+- `./tools/remote-test.sh` now passes across the full default suite:
+  - `35` tests from `13` suites,
+  - about `335267 ms` total on `shrinks-dev`.
+
+Current timing snapshot from the green branch on 2026-04-11:
+
+- standalone stateful-leaf smoke:
+  - `total_ms=14940`;
+- `remote-mpc-libote-bench.sh 3`:
+  - `prf_msg avg_total_ms=277`,
+  - `setup avg_total_ms=15517`,
+  - `sign avg_total_ms=2194`;
+- the sign path is still noisy across those three runs:
+  - `3722 ms`,
+  - `1488 ms`,
+  - `1374 ms`;
+- these timings are useful smoke data, but not yet stable enough to treat as
+  final claims.
 
 ## AI Handoff
 
@@ -160,12 +170,17 @@ Another AI continuing from here should assume:
 - `shrinks-dev` is reachable again as of 2026-04-11;
 - the remote path `/root/shrincs-cpp` is an `rsync` mirror, not a git checkout,
   because `tools/remote-sync.sh` excludes `.git`;
-- the current blockers are known local branch failures, not remote access:
-  - the ASan failure in `MPCStatefulChainLayoutTest` at `tests/tests.cpp:608`,
-  - and the libOTe build failure in `src/libote_prf_msg_gmw.cpp`.
+- the current hybrid `q=1` branch is green on its intended remote validation
+  path;
+- the remaining work is no longer basic correctness:
+  - benchmark stabilization,
+  - widening the real offline backend beyond `q=1`,
+  - and filling the remaining malformed/partial-log tampering gaps.
 
 Latest commits relevant to the current handoff:
 
+- `65938c5` `Fix libOTe leaf batch wiring`
+- `5824756` `Fix chain layout test coverage`
 - `72cbe95` `Add libOTe stateful leaf batch spike`
 - `3b49273` `Log hybrid q1 offline backend decision`
 - `b69c954` `Refresh plan after q1 offline backend work`
@@ -195,33 +210,31 @@ What the new branch does:
 
 Immediate continuation protocol:
 
-1. Fix the current branch failures first:
-   - repair the chain-layout test so it compares against a correctly sized
-     cache buffer or a correctly based offset;
-   - repair the libOTe SHA-256 batch build break in
-     `src/libote_prf_msg_gmw.cpp`.
-2. Re-run the blocked validation commands in this order:
+1. Reconfirm the current green baseline if needed:
    - `./tools/remote-test.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
    - `./tools/remote-stateful-leaf-gmw-smoke.sh`
    - `./tools/remote-mpc-simulator-libote-smoke.sh`
    - `./tools/remote-mpc-simulator-libote-faults.sh`
-3. If those pass, update this file:
-   - move the pending validation bullets from `PARTIAL`/pending to `DONE`,
-   - record the measured timings for the standalone leaf batch and the hybrid
-     `q=1` setup/sign path.
-4. Only after that, widen the offline backend:
+2. Stabilize the benchmark methodology next:
+   - rerun `./tools/remote-mpc-libote-bench.sh` with larger sample counts,
+   - split warm/cold measurements,
+   - and capture network volume where practical.
+3. Only after that, widen the offline backend:
    - first to a configurable stateful `q` range,
    - not to the full `HSF + 1` range immediately.
+4. Keep the current fault runner green while widening:
+   - duplicate-`sid`,
+   - rollback mismatch,
+   - transcript-history mismatch,
+   - wrong-share burn.
 
 Acceptance criteria for the next branch:
 
-- the standalone libOTe stateful-leaf smoke reproduces the cleartext cache and
-  endpoints for the chosen `q`;
-- the libOTe simulator happy path produces a standard signature on a fresh
-  setup where the first signature uses:
-  - real offline `q=1` leaf generation,
-  - real online `prf_msg`;
-- the fault runner still passes unchanged after the hybrid setup path.
+- the real offline backend widens beyond `q=1` without regressing the now-green
+  hybrid baseline;
+- repeated remote timings are captured with enough samples to separate obvious
+  warmup noise from real steady-state cost;
+- the fault runner still passes unchanged after the wider offline range lands.
 
 ## Current Conclusions
 
@@ -242,6 +255,8 @@ The main current conclusions are:
 
 ## Recent Commits
 
+- `65938c5` `Fix libOTe leaf batch wiring`
+- `5824756` `Fix chain layout test coverage`
 - `72cbe95` `Add libOTe stateful leaf batch spike`
 - `3b49273` `Log hybrid q1 offline backend decision`
 - `b69c954` `Refresh plan after q1 offline backend work`
@@ -257,53 +272,45 @@ The main current conclusions are:
 
 The next concrete implementation steps are:
 
-1. fix the current branch failures discovered by the 2026-04-11 remote rerun:
-   - the `MPCStatefulChainLayoutTest` ASan overflow,
-   - and the libOTe `LibOteSha256DigestShares` build break;
-2. re-run remote validation on `shrinks-dev` after those fixes:
-   - new chain-layout tests,
-   - standalone libOTe stateful-leaf smoke,
-   - libOTe simulator happy path,
-   - and libOTe simulator faults;
-3. stabilize the new remote benchmark runs only after the branch is green:
+1. stabilize the new remote benchmark runs now that the branch is green:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
-4. widen the real offline backend beyond `q=1` only if the per-leaf timings are
+2. widen the real offline backend beyond `q=1` only if the per-leaf timings are
    acceptable:
    - next small step: a configurable `q` range,
    - not the full setup immediately;
-5. fill the remaining malformed / partial-log tampering gaps around the
+3. fill the remaining malformed / partial-log tampering gaps around the
    real backend path;
-6. decide whether the next real-MPC branch should stop after hardening the
+4. decide whether the next real-MPC branch should stop after hardening the
    hybrid path or continue into wider offline chain-cache generation.
 
 ## Concrete Next Branch
 
 The immediate coding branch should be:
 
-1. stabilize the new hybrid `q=1` branch before widening it:
-   - fix the chain-layout regression,
-   - fix the libOTe batch build break;
-2. re-run the full remote validation sequence for that hybrid path;
+1. keep the now-green hybrid `q=1` branch as the baseline;
+2. widen the real offline backend by a small configurable stateful `q` range;
 3. keep public endpoint opening preserved;
 4. keep the top stateless `PK.sl` path cleartext-backed temporarily;
-5. benchmark whether one full `SHRINCS_L` stateful setup remains practical once
-   the hybrid path is green again.
+5. benchmark whether one full `SHRINCS_L` stateful setup remains practical as
+   that widened range starts doing real work.
 
 Why this is the right next branch:
 
 - the architectural seam work is already in place;
-- widening the backend before the branch is green would compound uncertainty;
-- the current failures are narrow and local:
-  - one new test path,
-  - one new libOTe batch helper path;
-- once those are fixed, the hybrid `q=1` milestone becomes measurable again.
+- the hybrid `q=1` milestone is now validated end to end;
+- the remaining risk has shifted from basic correctness to:
+  - performance stability,
+  - range widening,
+  - and remaining tamper hardening;
+- the smallest meaningful next increment is a wider stateful `q` range, not a
+  new architectural refactor.
 
 In other words, the next implementation target is **not** "full offline MPC in
 one shot". It is:
 
-- first, get the hybrid `q=1` branch back to a passing validated state;
+- keep the hybrid `q=1` path green as the control case;
 - then widen real offline MPC for the stateful WOTS batch only,
 - with the top stateless layer still derived outside that backend.
 

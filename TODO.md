@@ -656,29 +656,25 @@ Follow-up:
 
 ## Next Implementation Steps
 
-1. Fix the current branch failures found by the 2026-04-11 remote rerun:
-   - the ASan failure in `MPCStatefulChainLayoutTest` at `tests/tests.cpp:608`,
-   - and the libOTe `LibOteSha256DigestShares` build break in
-     `src/libote_prf_msg_gmw.cpp`.
-2. Re-run remote validation on `shrinks-dev` after those fixes:
-   - new chain-layout tests,
-   - the new standalone libOTe stateful-leaf smoke,
-   - the libOTe simulator smoke with the hybrid `q=1` setup path,
-   - and the libOTe simulator fault runner.
-3. Stabilize the remote benchmark methodology only after the branch is green:
+1. Stabilize the remote benchmark methodology now that the branch is green:
+   - current 2026-04-11 smoke numbers are:
+     - `prf_msg avg_total_ms=277`,
+     - `setup avg_total_ms=15517`,
+     - `sign avg_total_ms=2194`,
+     - standalone `leaf_batch total_ms=14940`;
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-4. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
+2. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
    acceptable:
    - next small step: a configurable `q` range,
    - not the whole setup at once.
-5. Fill the remaining malicious-fault gaps:
+3. Fill the remaining malicious-fault gaps:
    - malformed or partial-log tampering cases that are still not covered directly.
-6. Decide whether the next real-MPC branch should:
+4. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-7. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
