@@ -1,0 +1,29 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REMOTE="${SHRINCS_REMOTE:-shrinks-dev}"
+REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
+REMOTE_TOOL_CMD="./.build/mpc_simulator_libote/mpc_simulator_libote"
+
+for arg in "$@"; do
+  printf -v ESCAPED_ARG '%q' "${arg}"
+  REMOTE_TOOL_CMD+=" ${ESCAPED_ARG}"
+done
+
+"${ROOT_DIR}/tools/remote-sync.sh"
+
+if ! ssh "${REMOTE}" "[ -f '${REMOTE_DIR}/.deps/libote-silent/lib/liblibOTe.a' ]"; then
+  "${ROOT_DIR}/tools/remote-bootstrap-libote-silent.sh"
+fi
+
+ssh "${REMOTE}" "
+  set -euo pipefail
+  cd '${REMOTE_DIR}'
+  rm -rf .build/mpc_simulator_libote
+  cmake -S tools/mpc_simulator_libote -B .build/mpc_simulator_libote -GNinja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH='${REMOTE_DIR}/.deps/libote-silent'
+  cmake --build .build/mpc_simulator_libote
+  ${REMOTE_TOOL_CMD}
+"
