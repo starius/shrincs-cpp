@@ -6,6 +6,7 @@
 #include "mpc/prf_msg_layout.h"
 #include "mpc/protocol.h"
 #include "mpc/secure_kernels.h"
+#include "shrincs.h"
 
 #ifdef MPC_ENABLE_LIBOTE_SECURE_KERNELS
 
@@ -156,6 +157,16 @@ namespace
         std::size_t total_network_bytes = 0;
     };
 
+    block random_prng_seed()
+    {
+        std::array<unsigned char, sizeof(block)> seed_bytes{};
+        SHRINCS::generate_random_bytes(seed_bytes.data(), seed_bytes.size());
+
+        block seed{};
+        std::memcpy(&seed, seed_bytes.data(), seed_bytes.size());
+        return seed;
+    }
+
     TripleGenerationResult generate_malicious_triples(std::size_t triple_count)
     {
         TripleGenerationResult result;
@@ -164,8 +175,8 @@ namespace
         triples[0].init(0, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
         triples[1].init(1, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
 
-        PRNG prng0(toBlock(0x123456789abcdef0ULL, 0x0fedcba987654321ULL));
-        PRNG prng1(toBlock(0x0badf00ddeadbeefULL, 0x13579bdf2468ace0ULL));
+        PRNG prng0(random_prng_seed());
+        PRNG prng1(random_prng_seed());
 
         const auto base_count0 = triples[0].baseCount(prng0);
         const auto base_count1 = triples[1].baseCount(prng1);

@@ -807,20 +807,36 @@ Follow-up:
 
 - replace the remaining cleartext-backed top stateless `PK.sl` derivation so
   full setup, not just the stateful cache, is real MPC;
-- randomize the libOTe triple-generator PRNG seeds instead of reusing fixed
-  constants across runs;
 - keep long remote setup runs durable, because full-range runs are now on the
   order of tens of minutes even before `PK.sl` moves into MPC.
+
+### 38. Use fresh libOTe PRNG seeds for every triple-generation run
+
+Decision:
+
+- stop seeding the libOTe triple generator with fixed constants and draw fresh
+  local randomness for each run instead.
+
+Reason:
+
+- the earlier fixed seeds kept the PoC deterministic, but they also meant every
+  libOTe run reused the same OT randomness;
+- on 2026-04-11, both the reduced-range libOTe simulator smoke and the
+  standalone stateful-leaf smoke still passed after switching to fresh seeds,
+  so there was no reason to keep the weaker deterministic behavior.
+
+Follow-up:
+
+- if reproducible micro-benchmarks are needed later, make determinism an
+  explicit opt-in test mode rather than the default runtime behavior.
 
 ## Next Implementation Steps
 
 1. Replace the remaining cleartext-backed top stateless `PK.sl` derivation with
    a real libOTe-backed batch path.
-2. Randomize the libOTe triple-generator seeds so repeated runs do not reuse
-   the same deterministic OT randomness.
-3. Keep the long remote libOTe setup path durable enough to survive the now
+2. Keep the long remote libOTe setup path durable enough to survive the now
    multi-minute setup runs while the protocol work continues.
-4. Only after the full real-MPC setup path is in place, decide how much CI /
+3. Only after the full real-MPC setup path is in place, decide how much CI /
    developer-UX work is worth doing before the next protocol branch.
 
 ## Remote Work Notes

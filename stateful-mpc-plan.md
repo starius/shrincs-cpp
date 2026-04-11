@@ -243,8 +243,6 @@ Another AI continuing from here should assume:
   although it still relies on runtime patching of upstream CMake files;
 - the remaining protocol work is now narrower:
   - replace the still-cleartext top stateless `PK.sl` derivation,
-  - randomize the libOTe triple-generator seeds instead of reusing fixed
-    constants,
   - and keep the long remote setup path durable while that final setup surface
     moves into MPC.
 
@@ -292,8 +290,7 @@ Immediate continuation protocol:
    - and treat the new `3111 s` full-range setup run as the current real
      stateful baseline on `shrinks-dev`.
 3. Finish setup MPC:
-   - replace the cleartext top stateless `PK.sl` derivation,
-   - and randomize the libOTe triple-generator seeds.
+   - replace the cleartext top stateless `PK.sl` derivation.
 4. Keep the current fault runner green while setup work continues:
    - duplicate-`sid`,
    - rollback mismatch,
@@ -305,7 +302,6 @@ Acceptance criteria for the next branch:
 - the new full-range stateful baseline stays green;
 - the remaining cleartext setup surface shrinks to `PK.sl` only and then
   disappears;
-- the libOTe backend stops reusing fixed deterministic triple-generator seeds;
 - the remote validation path remains usable even when setup runs for tens of
   minutes.
 
