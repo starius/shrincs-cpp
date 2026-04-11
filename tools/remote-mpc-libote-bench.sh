@@ -27,7 +27,7 @@ ssh "${REMOTE}" "
   set -euo pipefail
   cd '${REMOTE_DIR}'
   ${REMOTE_RANGE_EXPORT}
-  Q_RANGE=\${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-1}
+  Q_RANGE=\${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-207}
 
   extract_metric() {
     local output=\"\$1\"

@@ -557,7 +557,7 @@ namespace
 
     uint32_t configured_stateful_leaf_q_range()
     {
-        constexpr uint32_t kDefaultRange = 1;
+        constexpr uint32_t kDefaultRange = HSF + 1;
 
         const char* raw = std::getenv("SHRINCS_LIBOTE_STATEFUL_Q_RANGE");
         if (raw == nullptr || *raw == '\0')
@@ -575,6 +575,50 @@ namespace
         return static_cast<uint32_t>(parsed);
     }
 
+    void inject_stateful_leaf_batch(
+        uint32_t q,
+        const MPC::LibOteStatefulLeafBatchResult& leaf_result,
+        std::vector<unsigned char>& share0,
+        std::vector<unsigned char>& share1,
+        MPC::StatefulSetupPublicMaterial& public_material)
+    {
+        const size_t base_offset = MPC::stateful_chain_cache_offset(q, 0, 0);
+        std::copy(
+            leaf_result.left_cache.begin(),
+            leaf_result.left_cache.end(),
+            share0.begin() + base_offset);
+        std::copy(
+            leaf_result.right_cache.begin(),
+            leaf_result.right_cache.end(),
+            share1.begin() + base_offset);
+
+        for (uint32_t chain = 0; chain < L; ++chain)
+        {
+            const size_t endpoint_offset = MPC::stateful_endpoint_offset(q, chain);
+            std::copy_n(
+                leaf_result.endpoints.begin() + chain * N,
+                N,
+                public_material.stateful_endpoints.begin() + endpoint_offset);
+
+            for (uint32_t step = 0; step < W; ++step)
+            {
+                const size_t local_offset = (static_cast<size_t>(chain) * W + step) * N;
+                std::array<unsigned char, N> clear_value{};
+                for (uint32_t i = 0; i < N; ++i)
+                {
+                    clear_value[i] = leaf_result.left_cache[local_offset + i] ^ leaf_result.right_cache[local_offset + i];
+                }
+
+                const auto digest = MPC::sha3_256_digest(clear_value.data(), clear_value.size());
+                const size_t commitment_offset = MPC::stateful_chain_commitment_offset(q, chain, step);
+                std::copy(
+                    digest.begin(),
+                    digest.end(),
+                    public_material.stateful_chain_commitments.begin() + commitment_offset);
+            }
+        }
+    }
+
     class LibOtePrfMsgGmwKernels : public MPC::SecureKernels
     {
         public:
@@ -589,9 +633,21 @@ namespace
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override
             {
-                auto public_material = m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
                 auto combined = combine_dealerless_seed_shares(lhs, rhs);
                 const uint32_t q_range = configured_stateful_leaf_q_range();
+                const bool hybrid_range = q_range < (HSF + 1);
+
+                MPC::StatefulSetupPublicMaterial public_material;
+                if (hybrid_range)
+                {
+                    public_material = m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
+                }
+                else
+                {
+                    share0.resize(static_cast<size_t>(HSF + 1) * L * W * N);
+                    share1.resize(static_cast<size_t>(HSF + 1) * L * W * N);
+                }
+
                 for (uint32_t q = 1; q <= q_range; ++q)
                 {
                     auto leaf_result = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
@@ -601,43 +657,39 @@ namespace
                         q,
                         nullptr);
 
-                    const size_t base_offset = MPC::stateful_chain_cache_offset(q, 0, 0);
-                    std::vector<unsigned char> reference_cache(leaf_result.left_cache.size());
-                    for (size_t i = 0; i < reference_cache.size(); ++i)
+                    if (hybrid_range)
                     {
-                        reference_cache[i] = share0[base_offset + i] ^ share1[base_offset + i];
+                        const size_t base_offset = MPC::stateful_chain_cache_offset(q, 0, 0);
+                        std::vector<unsigned char> reference_cache(leaf_result.left_cache.size());
+                        for (size_t i = 0; i < reference_cache.size(); ++i)
+                        {
+                            reference_cache[i] = share0[base_offset + i] ^ share1[base_offset + i];
+                        }
+
+                        std::vector<unsigned char> recombined_cache(leaf_result.left_cache.size());
+                        for (size_t i = 0; i < recombined_cache.size(); ++i)
+                        {
+                            recombined_cache[i] = leaf_result.left_cache[i] ^ leaf_result.right_cache[i];
+                        }
+
+                        if (recombined_cache != reference_cache)
+                        {
+                            throw std::runtime_error(
+                                "libOTe stateful leaf backend mismatch for q=" + std::to_string(q));
+                        }
+
+                        const size_t endpoint_offset = MPC::stateful_endpoint_offset(q, 0);
+                        if (!std::equal(
+                                leaf_result.endpoints.begin(),
+                                leaf_result.endpoints.end(),
+                                public_material.stateful_endpoints.begin() + endpoint_offset))
+                        {
+                            throw std::runtime_error(
+                                "libOTe stateful leaf endpoints mismatch for q=" + std::to_string(q));
+                        }
                     }
 
-                    std::vector<unsigned char> recombined_cache(leaf_result.left_cache.size());
-                    for (size_t i = 0; i < recombined_cache.size(); ++i)
-                    {
-                        recombined_cache[i] = leaf_result.left_cache[i] ^ leaf_result.right_cache[i];
-                    }
-
-                    if (recombined_cache != reference_cache)
-                    {
-                        throw std::runtime_error(
-                            "libOTe stateful leaf backend mismatch for q=" + std::to_string(q));
-                    }
-
-                    const size_t endpoint_offset = MPC::stateful_endpoint_offset(q, 0);
-                    if (!std::equal(
-                            leaf_result.endpoints.begin(),
-                            leaf_result.endpoints.end(),
-                            public_material.stateful_endpoints.begin() + endpoint_offset))
-                    {
-                        throw std::runtime_error(
-                            "libOTe stateful leaf endpoints mismatch for q=" + std::to_string(q));
-                    }
-
-                    std::copy(
-                        leaf_result.left_cache.begin(),
-                        leaf_result.left_cache.end(),
-                        share0.begin() + base_offset);
-                    std::copy(
-                        leaf_result.right_cache.begin(),
-                        leaf_result.right_cache.end(),
-                        share1.begin() + base_offset);
+                    inject_stateful_leaf_batch(q, leaf_result, share0, share1, public_material);
                 }
 
                 return public_material;

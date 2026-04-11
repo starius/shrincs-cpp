@@ -786,14 +786,42 @@ Follow-up:
 - trim the remaining upstream install noise, especially the `include/**/CMakeFiles`
   artifacts currently copied into `/root/shrincs-cpp/.deps/libote-silent`.
 
+### 37. Promote the optional libOTe stateful setup path from widened hybrid to full range
+
+Decision:
+
+- make the optional libOTe `secure_wots_chain_batch(...)` path generate the
+  full stateful range by default instead of keeping `q=1` as the default
+  control case.
+
+Reason:
+
+- on 2026-04-11, a fresh-state remote setup on `shrinks-dev` completed with the
+  full `q=1..HSF+1` stateful range in about `3111 s`;
+- the resulting persisted setup produced a valid first signature and a valid
+  verifier result;
+- after that run, continuing to describe the default optional libOTe backend as
+  the old hybrid `q=1` path would no longer match reality.
+
+Follow-up:
+
+- replace the remaining cleartext-backed top stateless `PK.sl` derivation so
+  full setup, not just the stateful cache, is real MPC;
+- randomize the libOTe triple-generator PRNG seeds instead of reusing fixed
+  constants across runs;
+- keep long remote setup runs durable, because full-range runs are now on the
+  order of tens of minutes even before `PK.sl` moves into MPC.
+
 ## Next Implementation Steps
 
-1. Decide whether the next real-MPC branch should:
-   - extend MPC to more offline chain-cache generation,
-   - or stop after hardening/benchmarking the hybrid `q=1` path.
-2. Decide whether to keep the current runtime-patched remote bootstrap as-is, or
-   spend the next developer-UX pass upstreaming / vendoring that trim before
-   CI and dev-shell work resumes.
+1. Replace the remaining cleartext-backed top stateless `PK.sl` derivation with
+   a real libOTe-backed batch path.
+2. Randomize the libOTe triple-generator seeds so repeated runs do not reuse
+   the same deterministic OT randomness.
+3. Keep the long remote libOTe setup path durable enough to survive the now
+   multi-minute setup runs while the protocol work continues.
+4. Only after the full real-MPC setup path is in place, decide how much CI /
+   developer-UX work is worth doing before the next protocol branch.
 
 ## Remote Work Notes
 
