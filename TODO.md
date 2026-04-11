@@ -484,18 +484,45 @@ Follow-up:
 - extend the remaining tamper coverage toward malformed/partial log edits, not
   just cleanly parseable history mismatches.
 
+### 24. Isolate the offline setup gap behind one kernel method first
+
+Decision:
+
+- before attempting any real offline MPC backend, refactor setup so the
+  remaining gap lives behind a single batch kernel method.
+
+Reason:
+
+- the old setup flow computed full clear setup artifacts and only then split the
+  stateful chain cache, which was the wrong architecture for real MPC;
+- splitting setup into:
+  - secure WOTS/PRF batch generation,
+  - public assembly from opened endpoints
+  makes the remaining offline problem much narrower and easier to benchmark;
+- this lets the simulator, persistence layer, and CLI move onto the right
+  interface even while the offline backend itself is still cleartext-backed.
+
+Follow-up:
+
+- keep the new seam narrow and batch-oriented;
+- next backend work should target `secure_wots_chain_batch(...)`, not re-open
+  the public tree logic.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology:
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-2. Fill the remaining malicious-fault gaps:
+2. Start the first real offline backend work behind `secure_wots_chain_batch(...)`:
+   - likely stateful-only first,
+   - with public endpoint opening preserved.
+3. Fill the remaining malicious-fault gaps:
    - malformed or partial-log tampering cases that are still not covered directly.
-3. Decide whether the next real-MPC branch should:
+4. Decide whether the next real-MPC branch should:
    - extend MPC to offline chain-cache generation,
    - or stop after hardening/benchmarking the online `prf_msg` kernel.
-4. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
