@@ -677,6 +677,26 @@ Follow-up:
 - if a wider range becomes the normal path later, promote the knob into a more
   visible CLI/config surface instead of leaving it as an env-only switch.
 
+### 32. Treat malformed state-log lines as a separate hardening class
+
+Decision:
+
+- add explicit coverage for malformed transcript lines and malformed terminal
+  lines, not just cleanly parseable history mismatches.
+
+Reason:
+
+- the earlier rollback/history fault cases proved that mismatched but parseable
+  logs fail closed;
+- the remaining gap was malformed or partial lines that should also stop the
+  simulator before any new reservation is appended.
+
+Follow-up:
+
+- extend this class further if needed to cover malformed reservation lines and
+  repeated key metadata through the remote operator-facing scripts, not just the
+  in-process unit tests.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology now that the branch is green:
@@ -697,8 +717,9 @@ Follow-up:
    acceptable:
    - next small step: a configurable `q` range,
    - not the whole setup at once.
-3. Fill the remaining malicious-fault gaps:
-   - malformed or partial-log tampering cases that are still not covered directly.
+3. Extend malformed-log hardening a bit further:
+   - malformed reservation lines,
+   - and repeated key metadata in the remote operator-facing fault scripts.
 4. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.

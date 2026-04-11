@@ -90,6 +90,40 @@ ssh "${REMOTE}" "
   printf '%s\n' \"\${HISTORY_INSPECT}\" | grep -q '^next_q_party0=2$'
   printf '%s\n' \"\${HISTORY_INSPECT}\" | grep -q '^next_q_party1=2$'
 
+  echo '== malformed-transcript-line =='
+  MALFORMED_TRANSCRIPT_DIR='${STATE_BASE}-malformed-transcript'
+  rm -rf \"\${MALFORMED_TRANSCRIPT_DIR}\"
+  \"\${BIN}\" setup \"\${MALFORMED_TRANSCRIPT_DIR}\"
+  \"\${BIN}\" sign \"\${MALFORMED_TRANSCRIPT_DIR}\" 'sid-malformed-good' '${MESSAGE_HEX}'
+  sed -i 's/^transcript sid-malformed-good .*/transcript sid-malformed-good/' \"\${MALFORMED_TRANSCRIPT_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${MALFORMED_TRANSCRIPT_DIR}\" 'sid-malformed-next' '${MESSAGE_HEX}' >/tmp/mpc-libote-malformed-transcript.out 2>/tmp/mpc-libote-malformed-transcript.err; then
+    echo 'malformed transcript line unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-malformed-transcript.err
+  grep -q 'Malformed transcript line in state log' /tmp/mpc-libote-malformed-transcript.err
+  if grep -q 'sid-malformed-next' \"\${MALFORMED_TRANSCRIPT_DIR}/party0.log\"; then
+    echo 'malformed transcript scenario unexpectedly appended a new session' >&2
+    exit 1
+  fi
+
+  echo '== malformed-terminal-line =='
+  MALFORMED_TERMINAL_DIR='${STATE_BASE}-malformed-terminal'
+  rm -rf \"\${MALFORMED_TERMINAL_DIR}\"
+  \"\${BIN}\" setup \"\${MALFORMED_TERMINAL_DIR}\"
+  \"\${BIN}\" sign \"\${MALFORMED_TERMINAL_DIR}\" 'sid-terminal-good' '${MESSAGE_HEX}'
+  sed -i 's/^consumed sid-terminal-good$/consumed/' \"\${MALFORMED_TERMINAL_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${MALFORMED_TERMINAL_DIR}\" 'sid-terminal-next' '${MESSAGE_HEX}' >/tmp/mpc-libote-malformed-terminal.out 2>/tmp/mpc-libote-malformed-terminal.err; then
+    echo 'malformed terminal line unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-malformed-terminal.err
+  grep -q 'Malformed terminal line in state log' /tmp/mpc-libote-malformed-terminal.err
+  if grep -q 'sid-terminal-next' \"\${MALFORMED_TERMINAL_DIR}/party0.log\"; then
+    echo 'malformed terminal scenario unexpectedly appended a new session' >&2
+    exit 1
+  fi
+
   echo '== wrong-share-burn =='
   BURN_DIR='${STATE_BASE}-wrong-share'
   rm -rf \"\${BURN_DIR}\"

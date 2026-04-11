@@ -71,6 +71,25 @@ namespace {
         out.replace(pos, needle.size(), replacement);
         return out;
     }
+
+    std::string replace_line_with_prefix_or_throw(
+        const std::string& input,
+        const std::string& prefix,
+        const std::string& replacement_line) {
+        auto pos = input.find(prefix);
+        if (pos == std::string::npos) {
+            throw std::runtime_error("failed to find expected test line prefix");
+        }
+
+        auto end = input.find('\n', pos);
+        auto out = input;
+        if (end == std::string::npos) {
+            out.replace(pos, input.size() - pos, replacement_line);
+        } else {
+            out.replace(pos, end - pos + 1, replacement_line);
+        }
+        return out;
+    }
 }
 
 TEST(WOTSTest, SignVerify) {
@@ -387,6 +406,34 @@ TEST(StateStoreTest, RejectsConcurrentOrOutOfOrderReservations) {
     store.consume("sid-1");
     EXPECT_THROW(store.reserve("sid-2", 3, "a2"), std::runtime_error);
     EXPECT_NO_THROW(store.reserve("sid-2", 2, "a2"));
+
+    std::filesystem::remove(path);
+}
+
+TEST(StateStoreTest, RejectsMalformedTranscriptLineOnLoad) {
+    auto path = unique_state_log_path("state-store-malformed-transcript");
+    write_text_file(path, "key key-1\nreserved sid-1 1 deadbeef\ntranscript sid-1\n");
+
+    try {
+        MPC::StatefulSigningStore store(path);
+        FAIL() << "malformed transcript line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed transcript line in state log"), std::string::npos);
+    }
+
+    std::filesystem::remove(path);
+}
+
+TEST(StateStoreTest, RejectsMalformedTerminalLineOnLoad) {
+    auto path = unique_state_log_path("state-store-malformed-terminal");
+    write_text_file(path, "key key-1\nreserved sid-1 1 deadbeef\nconsumed\n");
+
+    try {
+        MPC::StatefulSigningStore store(path);
+        FAIL() << "malformed terminal line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed terminal line in state log"), std::string::npos);
+    }
 
     std::filesystem::remove(path);
 }
@@ -1010,6 +1057,70 @@ TEST(MPCSimulatorTest, TranscriptHistoryMismatchStopsBeforeReserve) {
     ASSERT_EQ(store0.sessions().size(), 1u);
     ASSERT_EQ(store1.sessions().size(), 1u);
     EXPECT_NE(store0.sessions()[0].transcript_hash, store1.sessions()[0].transcript_hash);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, MalformedTranscriptLineStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-malformed-transcript-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-malformed-transcript-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x71);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-malformed-good");
+    auto malformed_party0_log = replace_line_with_prefix_or_throw(
+        read_text_file(party0_log),
+        "transcript sid-malformed-good ",
+        "transcript sid-malformed-good\n");
+    write_text_file(party0_log, malformed_party0_log);
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-malformed-next");
+        FAIL() << "malformed transcript line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed transcript line in state log"), std::string::npos);
+    }
+
+    EXPECT_EQ(read_text_file(party0_log).find("sid-malformed-next"), std::string::npos);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    ASSERT_TRUE(store1.sessions()[0].transcript_hash.has_value());
+    EXPECT_EQ(*store1.sessions()[0].transcript_hash, first.transcript_hash);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, MalformedTerminalLineStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-malformed-terminal-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-malformed-terminal-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x72);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-terminal-good");
+    auto malformed_party0_log = replace_line_with_prefix_or_throw(
+        read_text_file(party0_log),
+        "consumed sid-terminal-good",
+        "consumed\n");
+    write_text_file(party0_log, malformed_party0_log);
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-terminal-next");
+        FAIL() << "malformed terminal line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed terminal line in state log"), std::string::npos);
+    }
+
+    EXPECT_EQ(read_text_file(party0_log).find("sid-terminal-next"), std::string::npos);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    ASSERT_TRUE(store1.sessions()[0].transcript_hash.has_value());
+    EXPECT_EQ(*store1.sessions()[0].transcript_hash, first.transcript_hash);
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);

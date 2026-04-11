@@ -1350,15 +1350,22 @@ Current status:
   - duplicate-`sid` rejection,
   - rollback mismatch,
   - transcript-history mismatch,
+  - malformed transcript-line rejection,
+  - malformed terminal-line rejection,
   - and late wrong-share burn
   through the real libOTe simulator CLI;
 - `DONE`: simulator signing now compares full prior session history across the
   two party logs before starting a new sign;
 - `DONE`: local simulator tests now cover transcript-history tampering with
   unchanged `next_q`;
-- `PARTIAL`: tampering tests exist for commitments, transcript binding, replay,
-  rollback, and early/late fault separation;
-- `OPEN`: malformed / partial-log tampering coverage is still incomplete.
+- `DONE`: local simulator tests now cover malformed transcript lines and
+  malformed terminal lines, and assert that signing aborts before any new
+  reservation is appended;
+- `PARTIAL`: tampering tests now cover commitments, transcript binding, replay,
+  rollback, malformed transcript/terminal lines, and early/late fault
+  separation;
+- `OPEN`: malformed reservation lines and repeated key metadata are still not
+  covered through the remote operator-facing fault scripts.
 
 ### Phase 8: Performance Pass `PARTIAL`
 
