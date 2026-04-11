@@ -154,6 +154,31 @@ The next concrete implementation steps are:
 4. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
 
+## Concrete Next Branch
+
+The immediate coding branch should be:
+
+1. narrow the first real offline backend to the **stateful-only** portion of
+   setup;
+2. keep public endpoint opening preserved;
+3. keep the top stateless `PK.sl` path cleartext-backed temporarily;
+4. implement that first backend under `secure_wots_chain_batch(...)`;
+5. benchmark whether one full `SHRINCS_L` stateful setup remains practical once
+   that backend starts doing real work.
+
+Why this is the right next branch:
+
+- it attacks the real remaining MPC gap directly;
+- it avoids trying to solve the top stateless layer too early;
+- it preserves the current public/tree assembly split that has now been tested;
+- it gives a smaller, benchmarkable target for the first offline MPC attempt.
+
+In other words, the next implementation target is **not** "full offline MPC in
+one shot". It is:
+
+- real offline MPC for the stateful WOTS batch first,
+- with the top stateless layer still derived outside that backend.
+
 ## Plan To Close The Offline Setup Gap
 
 The main remaining gap is that setup still computes the full clear
