@@ -15,6 +15,9 @@ namespace MPC
     {
         size_t triples_used = 0;
         size_t triples_budget = 0;
+        size_t base_ot_network_bytes = 0;
+        size_t triple_ot_network_bytes = 0;
+        size_t total_network_bytes = 0;
         long long triple_generation_ms = 0;
         long long circuit_eval_ms = 0;
         long long total_ms = 0;

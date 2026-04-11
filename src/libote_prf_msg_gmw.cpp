@@ -148,8 +148,18 @@ namespace
         return ((bytes[bit_index / 8] >> (bit_index % 8)) & 1u) != 0;
     }
 
-    std::vector<TripleBit> generate_malicious_triples(std::size_t triple_count)
+    struct TripleGenerationResult
     {
+        std::vector<TripleBit> triples;
+        std::size_t base_ot_network_bytes = 0;
+        std::size_t triple_ot_network_bytes = 0;
+        std::size_t total_network_bytes = 0;
+    };
+
+    TripleGenerationResult generate_malicious_triples(std::size_t triple_count)
+    {
+        TripleGenerationResult result;
+
         std::array<SilentOtTriple, 2> triples;
         triples[0].init(0, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
         triples[1].init(1, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
@@ -179,6 +189,8 @@ namespace
         run_pair(
             base_sender.send(base_send, prng1, base_socket[0]),
             base_receiver.receive(receiver_choices, base_recv, prng0, base_socket[1]));
+        result.base_ot_network_bytes = static_cast<std::size_t>(
+            base_socket[0].bytesSent() + base_socket[1].bytesSent());
 
         triples[0].setBaseOts(base_send, base_recv);
         triples[1].setBaseOts(base_send, base_recv);
@@ -192,28 +204,33 @@ namespace
         run_pair(
             triples[0].expand(a0, b0, c0, prng0, socket[0]),
             triples[1].expand(a1, b1, c1, prng1, socket[1]));
+        result.triple_ot_network_bytes = static_cast<std::size_t>(
+            socket[0].bytesSent() + socket[1].bytesSent());
+        result.total_network_bytes = result.base_ot_network_bytes + result.triple_ot_network_bytes;
 
-        std::vector<TripleBit> result(triple_count);
+        result.triples.resize(triple_count);
         for (std::size_t i = 0; i < triple_count; ++i)
         {
             const std::size_t block_index = i / 128;
             const std::size_t bit_index = i % 128;
 
-            result[i].a = BitShare{
+            result.triples[i].a = BitShare{
                 extract_block_bit(a0[block_index], bit_index),
                 extract_block_bit(a1[block_index], bit_index),
             };
-            result[i].b = BitShare{
+            result.triples[i].b = BitShare{
                 extract_block_bit(b0[block_index], bit_index),
                 extract_block_bit(b1[block_index], bit_index),
             };
-            result[i].c = BitShare{
+            result.triples[i].c = BitShare{
                 extract_block_bit(c0[block_index], bit_index),
                 extract_block_bit(c1[block_index], bit_index),
             };
 
-            const bool lhs = result[i].c.left ^ result[i].c.right;
-            const bool rhs = (result[i].a.left ^ result[i].a.right) & (result[i].b.left ^ result[i].b.right);
+            const bool lhs = result.triples[i].c.left ^ result.triples[i].c.right;
+            const bool rhs =
+                (result.triples[i].a.left ^ result.triples[i].a.right) &
+                (result.triples[i].b.left ^ result.triples[i].b.right);
             if (lhs != rhs)
             {
                 throw std::runtime_error("generated triple failed local correlation check");
@@ -672,8 +689,8 @@ namespace MPC
         }
 
         const auto triple_start = std::chrono::steady_clock::now();
-        auto triples = generate_malicious_triples(triple_budget);
-        TriplePool pool(std::move(triples));
+        auto triple_generation = generate_malicious_triples(triple_budget);
+        TriplePool pool(std::move(triple_generation.triples));
         const auto triple_end = std::chrono::steady_clock::now();
 
         self_test_boolean_adder(pool);
@@ -719,6 +736,9 @@ namespace MPC
             metrics->job_count = jobs.size();
             metrics->triples_used = pool.used();
             metrics->triples_budget = pool.available();
+            metrics->base_ot_network_bytes = triple_generation.base_ot_network_bytes;
+            metrics->triple_ot_network_bytes = triple_generation.triple_ot_network_bytes;
+            metrics->total_network_bytes = triple_generation.total_network_bytes;
             metrics->triple_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(triple_end - triple_start).count();
             metrics->circuit_eval_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - circuit_start).count();
             metrics->total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - total_start).count();
@@ -766,6 +786,9 @@ namespace MPC
         {
             metrics->triples_used = batch_metrics.triples_used;
             metrics->triples_budget = batch_metrics.triples_budget;
+            metrics->base_ot_network_bytes = batch_metrics.base_ot_network_bytes;
+            metrics->triple_ot_network_bytes = batch_metrics.triple_ot_network_bytes;
+            metrics->total_network_bytes = batch_metrics.total_network_bytes;
             metrics->triple_generation_ms = batch_metrics.triple_generation_ms;
             metrics->circuit_eval_ms = batch_metrics.circuit_eval_ms;
             metrics->total_ms = batch_metrics.total_ms;

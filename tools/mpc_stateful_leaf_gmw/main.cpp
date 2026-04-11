@@ -76,9 +76,15 @@ namespace
         }
 
         size_t total_triples_used = metrics.start_round.triples_used;
+        size_t total_base_ot_network_bytes = metrics.start_round.base_ot_network_bytes;
+        size_t total_triple_ot_network_bytes = metrics.start_round.triple_ot_network_bytes;
+        size_t total_network_bytes = metrics.start_round.total_network_bytes;
         for (const auto& step_metrics : metrics.step_rounds)
         {
             total_triples_used += step_metrics.triples_used;
+            total_base_ot_network_bytes += step_metrics.base_ot_network_bytes;
+            total_triple_ot_network_bytes += step_metrics.triple_ot_network_bytes;
+            total_network_bytes += step_metrics.total_network_bytes;
         }
 
         std::cout << "triple_security=malicious\n";
@@ -96,6 +102,9 @@ namespace
             std::cout << "step" << (i + 1) << "_triples_used=" << metrics.step_rounds[i].triples_used << '\n';
         }
         std::cout << "total_triples_used=" << total_triples_used << '\n';
+        std::cout << "base_ot_network_bytes=" << total_base_ot_network_bytes << '\n';
+        std::cout << "triple_ot_network_bytes=" << total_triple_ot_network_bytes << '\n';
+        std::cout << "total_network_bytes=" << total_network_bytes << '\n';
         std::cout << "total_ms=" << metrics.total_ms << '\n';
         return 0;
     }

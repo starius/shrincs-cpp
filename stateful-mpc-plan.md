@@ -1393,24 +1393,41 @@ Current status:
 
 - `DONE`: remote timing now exists for the standalone real `secure_prf_msg`
   backend on `shrinks-dev`:
-  - about `400 ms` triple generation plus about `0-1 ms` circuit evaluation for
-    one 32-byte stateful `prf_msg`;
+  - current two-warm-run measurements report about `273-293 ms` warm total time
+    with about `9.85 MB` total network volume for one 32-byte stateful
+    `prf_msg`;
 - `DONE`: the libOTe simulator CLI happy path is remotely reproducible through
   one smoke script;
 - `DONE`: a dedicated remote benchmark runner now exists for:
   - standalone `prf_msg`,
+  - standalone stateful leaf batches,
   - libOTe-backed simulator `setup`,
   - and one-signature stateful `sign`;
-- `PARTIAL`: a standalone libOTe stateful-leaf smoke/measurement tool now
-  exists, but there are no validated timing numbers for it yet because the
-  remote host timed out during this update;
-- `PARTIAL`: initial two-run smoke numbers on `shrinks-dev` were:
-  - `prf_msg`: about `337-365 ms` with about `351 ms` average,
-  - `setup`: about `192-195 ms` with about `193 ms` average,
-  - `sign`: about `1.3 s` and `5.7 s`, which is too noisy to treat as a stable claim;
-- `OPEN`: there is still no controlled setup/sign benchmark against the
-  one-minute target;
-- `OPEN`: there is still no multi-host/LAN benchmark or network-volume report.
+- `DONE`: the remote benchmark runner now separates:
+  - one cold run,
+  - `N` warm runs,
+  - and real libOTe network-byte counters for `prf_msg` and per-`q`
+    stateful-leaf batches;
+- `PARTIAL`: current two-warm-run snapshots on `shrinks-dev` are:
+  - default hybrid range (`q<=1`):
+    - `prf_msg`: cold `280 ms`, warm avg `293 ms`, total network about
+      `9.85 MB`;
+    - per-`q` stateful leaf batch: cold `14993 ms`, warm avg `15554 ms`, total
+      network about `57.60 MB`;
+    - simulator `setup`: cold `15224 ms`, warm avg `15407 ms`;
+    - simulator `sign`: cold `2710 ms`, warm avg `3512 ms`;
+  - widened range (`q<=2`):
+    - `prf_msg`: cold `281 ms`, warm avg `273 ms`, total network about
+      `9.85 MB`;
+    - per-`q` stateful leaf batch: cold `14916 ms`, warm avg `15013 ms`, total
+      network about `57.60 MB`;
+    - simulator `setup`: cold `30962 ms`, warm avg `31610 ms`, with derived
+      offline leaf traffic about `115.20 MB`;
+    - simulator `sign`: cold `6459 ms`, warm avg `993 ms`;
+- `PARTIAL`: the validated `q<=1` and `q<=2` setup runs currently stay below
+  the one-minute target on `shrinks-dev`, but the sign numbers are still noisy;
+- `OPEN`: there is still no multi-host/LAN benchmark or per-party memory
+  report.
 
 ### Phase 9: Nix Packaging And Developer UX `PARTIAL`
 

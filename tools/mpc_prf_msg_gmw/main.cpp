@@ -78,6 +78,9 @@ namespace
         std::cout << "prf_msg=ok\n";
         std::cout << "triples_used=" << metrics.triples_used << '\n';
         std::cout << "triples_budget=" << metrics.triples_budget << '\n';
+        std::cout << "base_ot_network_bytes=" << metrics.base_ot_network_bytes << '\n';
+        std::cout << "triple_ot_network_bytes=" << metrics.triple_ot_network_bytes << '\n';
+        std::cout << "total_network_bytes=" << metrics.total_network_bytes << '\n';
         std::cout << "triple_generation_ms=" << metrics.triple_generation_ms << '\n';
         std::cout << "circuit_eval_ms=" << metrics.circuit_eval_ms << '\n';
         std::cout << "total_ms=" << metrics.total_ms << '\n';

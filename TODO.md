@@ -717,30 +717,37 @@ Follow-up:
   and the remote fault runner so the CLI coverage does not lag behind the local
   simulator coverage.
 
+### 34. Separate cold and warm remote libOTe benchmarks and record network bytes
+
+Decision:
+
+- make the remote libOTe benchmark runner report one cold run, `N` warm runs,
+  and real loopback byte counts from the libOTe sockets for `prf_msg` and the
+  standalone stateful leaf batch.
+
+Reason:
+
+- the old single integer averages were too noisy to compare across updates;
+- the branch also had no concrete network-volume numbers, which made it hard to
+  judge whether setup/sign time or transport volume was the main bottleneck.
+
+Follow-up:
+
+- raise the warm sample count when a longer benchmark window is acceptable;
+- add per-party memory reporting and multi-host/LAN measurements before making
+  any serious performance claim beyond the current single-machine loopback runs.
+
 ## Next Implementation Steps
 
-1. Stabilize the remote benchmark methodology now that the branch is green:
-   - current 2026-04-11 smoke numbers are:
-     - `prf_msg avg_total_ms=277`,
-     - `setup avg_total_ms=15517`,
-     - `sign avg_total_ms=2194`,
-     - standalone `leaf_batch total_ms=14940`;
-   - current widened-range numbers at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` are:
-     - `prf_msg avg_total_ms=277`,
-     - `setup avg_total_ms=30503`,
-     - `sign avg_total_ms=1603`;
-   - larger repeated samples,
-   - warm/cold separation,
-   - and network-volume reporting.
-2. Widen the real offline backend beyond the currently validated `q<=2` range
+1. Widen the real offline backend beyond the currently validated `q<=2` range
    if the leaf-batch timings are
    acceptable:
-   - next small step: a configurable `q` range,
+   - next small validation target: `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`,
    - not the whole setup at once.
-3. Decide whether the next real-MPC branch should:
+2. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-4. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+3. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
