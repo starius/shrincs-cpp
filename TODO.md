@@ -459,6 +459,31 @@ Follow-up:
 - add network-volume reporting before treating the performance section as
   complete.
 
+### 23. Compare full session history before starting a new sign
+
+Decision:
+
+- strengthen `simulate_local_stateful_sign(...)` so it rejects mismatched prior
+  session history across the two party logs, not just mismatched `next_q`.
+
+Reason:
+
+- a rollback or transcript/status tamper can leave `next_q` unchanged while
+  still breaking the append-only audit trail;
+- the simulator already depends on both logs, so it should fail closed if their
+  prior session records diverge in:
+  - `sid`,
+  - `q`,
+  - message hash,
+  - transcript hash,
+  - or terminal status;
+- this closes a real integrity gap without changing the public signature path.
+
+Follow-up:
+
+- extend the remaining tamper coverage toward malformed/partial log edits, not
+  just cleanly parseable history mismatches.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology:
@@ -466,7 +491,7 @@ Follow-up:
    - warm/cold separation,
    - and network-volume reporting.
 2. Fill the remaining malicious-fault gaps:
-   - stale transcript/log tampering cases that are still not covered directly.
+   - malformed or partial-log tampering cases that are still not covered directly.
 3. Decide whether the next real-MPC branch should:
    - extend MPC to offline chain-cache generation,
    - or stop after hardening/benchmarking the online `prf_msg` kernel.
