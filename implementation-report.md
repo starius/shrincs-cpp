@@ -281,6 +281,30 @@ Validated on `shrinks-dev`:
   through `mpc_simulator_libote`;
 - the final verify result is `valid=true`.
 
+### Remote libOTe fault runner passed
+
+Validated on `shrinks-dev`:
+
+- duplicate-`sid` replay through `mpc_simulator_libote` fails with
+  `Session id already exists` and does not consume an extra `q`;
+- one-party state-log rollback fails with `Party state logs disagree on q`
+  before a new reservation is made;
+- late wrong-share corruption through `mpc_simulator_libote wrong-share-burn`
+  burns both sessions and retains the bound transcript hash.
+
+### Remote libOTe benchmark runner completed
+
+Validated on `shrinks-dev`:
+
+- dedicated runtime-only smoke measurements now exist for:
+  - standalone real `prf_msg`,
+  - libOTe-backed simulator `setup`,
+  - libOTe-backed simulator one-signature `sign`;
+- the first two-iteration run produced:
+  - `prf_msg`: `365 ms`, `337 ms`, average `351 ms`;
+  - `setup`: `192 ms`, `195 ms`, average `193 ms`;
+  - `sign`: `1317 ms`, `5699 ms`, average `3508 ms`.
+
 ## Main Conclusions
 
 ### 1. The project is past "notes only"
@@ -291,7 +315,10 @@ documents.
 ### 2. The repo now has a real online MPC kernel behind the same seam as the simulator
 
 There is now a real malicious-secure online backend for `secure_prf_msg(...)`,
-validated remotely and exercised through an end-to-end stateful-sign smoke.
+validated remotely and exercised through:
+
+- happy-path end-to-end stateful signing;
+- replay/rollback/wrong-share fault handling in the operator-facing libOTe CLI.
 
 What is still missing is:
 
@@ -330,6 +357,20 @@ What remains open is whether that should stay the long-term path after
 benchmarking and hardening, or whether it should later be replaced by a
 different fixed-circuit backend.
 
+### 6. Performance instrumentation now exists, but the sign numbers are not yet stable
+
+The repo now has a repeatable remote benchmark runner for the real backend
+path, which is enough to start performance tracking.
+
+The first result is useful but not final:
+
+- `prf_msg` and `setup` looked stable on `shrinks-dev`;
+- one-signature `sign` varied too much across two consecutive runs to treat as
+  a reliable claim.
+
+So performance work has moved from "no tooling" to "initial measurements with
+methodology still needing cleanup."
+
 ## What Is Still Missing
 
 Not delivered yet:
@@ -337,20 +378,25 @@ Not delivered yet:
 - a real secure offline chain-generation backend;
 - networked benchmark numbers for the real MPC kernels beyond the current
   single-machine remote timings;
-- broader malicious-fault coverage beyond the current simulator/log/commitment
-  checks;
+- stale-transcript / partial-log tampering coverage beyond the current
+  replay/rollback/wrong-share checks;
 - CI coverage for the remote-heavy workflow.
 
 ## Current Recommended Next Step
 
 The next implementation step should be:
 
-1. add broader benchmarking and malicious-fault coverage for that real backend;
-2. decide whether the next real-MPC branch should extend into offline
+1. stabilize the new benchmark runner with larger samples, warm/cold separation,
+   and network-volume reporting;
+2. fill the remaining stale-transcript / partial-log tampering gaps;
+3. decide whether the next real-MPC branch should extend into offline
    chain-cache generation or pause for hardening/performance work first.
 
 ## Key Recent Commits
 
+- `d03c1a4` `Add remote libOTe benchmark runner`
+- `db42a0e` `Harden libOTe simulator fault coverage`
+- `2c87ad0` `Refresh MPC status after libOTe simulator CLI`
 - `d290dc1` `Add libOTe-backed simulator CLI target`
 - `08cdf88` `Log libOTe simulator CLI decisions`
 - `a1ce9bf` `Move libOTe prf backend behind secure_kernels`
@@ -373,8 +419,12 @@ The current repository state is:
 - remote dependency/bootstrap path implemented;
 - malicious/PQ OT substrate validated;
 - first real online secret kernel implemented and remotely validated;
-- end-to-end stateful-sign smoke completed with that real online backend.
+- end-to-end stateful-sign smoke completed with that real online backend;
+- operator-facing replay/rollback/wrong-share fault coverage added for the
+  libOTe CLI;
+- first remote benchmark runner added for the real backend path.
 
 The main blocker now is no longer the online kernel. The blocker is moving that
-backend into the main seam, hardening it, and deciding how much of the offline
-setup/cache path should become real MPC next.
+backend further into the offline setup/cache path, while also making the new
+performance measurements and remaining tamper cases trustworthy enough to guide
+that next step.

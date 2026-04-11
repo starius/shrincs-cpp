@@ -95,12 +95,12 @@ The most important delivered items since the earlier plan draft are:
 
 The next concrete implementation steps are:
 
-1. add dedicated benchmark runs for:
-   - standalone `prf_msg`,
-   - end-to-end setup,
-   - end-to-end one-signature stateful signing;
-2. add broader stale-session / replay / wrong-share fault tests around the real
-   backend path;
+1. stabilize the new remote benchmark runs:
+   - collect larger repeated samples,
+   - separate warm/cold measurements,
+   - and capture network volume where practical;
+2. fill the remaining stale-transcript / partial-log tampering gaps around the
+   real backend path;
 3. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
 
@@ -1006,9 +1006,19 @@ Current status:
   after transcript binding;
 - `DONE`: remote libOTe simulator smoke now validates the happy path
   `setup -> inspect -> sign -> verify`;
-- `PARTIAL`: tampering tests exist for commitments, transcript binding, and
-  early/late fault separation;
-- `OPEN`: broader stale-session, rollback/replay, and wrong-share fault coverage is incomplete.
+- `DONE`: local simulator tests now cover duplicate-`sid` replay rejection
+  without burning an extra `q`;
+- `DONE`: local simulator tests now cover a one-party state-log rollback
+  mismatch, showing that signing aborts before any new reservation is made;
+- `DONE`: `mpc_simulator_libote` now exposes `wrong-share-burn` directly;
+- `DONE`: a dedicated remote fault runner now validates:
+  - duplicate-`sid` rejection,
+  - rollback mismatch,
+  - and late wrong-share burn
+  through the real libOTe simulator CLI;
+- `PARTIAL`: tampering tests exist for commitments, transcript binding, replay,
+  rollback, and early/late fault separation;
+- `OPEN`: stale-transcript / partial-log tampering coverage is still incomplete.
 
 ### Phase 8: Performance Pass `PARTIAL`
 
@@ -1038,8 +1048,16 @@ Current status:
     one 32-byte stateful `prf_msg`;
 - `DONE`: the libOTe simulator CLI happy path is remotely reproducible through
   one smoke script;
-- `OPEN`: there is still no serious setup benchmark against the one-minute
-  target;
+- `DONE`: a dedicated remote benchmark runner now exists for:
+  - standalone `prf_msg`,
+  - libOTe-backed simulator `setup`,
+  - and one-signature stateful `sign`;
+- `PARTIAL`: initial two-run smoke numbers on `shrinks-dev` were:
+  - `prf_msg`: about `337-365 ms` with about `351 ms` average,
+  - `setup`: about `192-195 ms` with about `193 ms` average,
+  - `sign`: about `1.3 s` and `5.7 s`, which is too noisy to treat as a stable claim;
+- `OPEN`: there is still no controlled setup/sign benchmark against the
+  one-minute target;
 - `OPEN`: there is still no multi-host/LAN benchmark or network-volume report.
 
 ### Phase 9: Nix Packaging And Developer UX `PARTIAL`
@@ -1060,8 +1078,11 @@ Current status:
 - `DONE`: remote helper scripts for dependency bootstrap and OT smoke testing;
 - `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
 - `DONE`: `mpc_simulator_libote` provides libOTe-backed `setup`, `inspect`,
-  `sign`, and `verify` commands;
+  `sign`, `verify`, and `wrong-share-burn` commands;
 - `DONE`: a one-shot remote smoke script exists for the libOTe simulator CLI;
+- `DONE`: a dedicated remote fault runner exists for the libOTe simulator CLI;
+- `DONE`: a dedicated remote benchmark runner exists for the libOTe-backed
+  tools;
 - `OPEN`: no CI job yet.
 
 ## Performance Targets
