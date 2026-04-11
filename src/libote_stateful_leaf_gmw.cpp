@@ -37,18 +37,48 @@ namespace
         }
         return job;
     }
+
+    MPC::StatefulChainHashLayout start_layout(
+        const unsigned char* pk_seed,
+        uint32_t keypair,
+        bool stateful,
+        uint32_t chain)
+    {
+        if (stateful)
+        {
+            return MPC::build_stateful_chain_start_layout(pk_seed, keypair, chain);
+        }
+
+        return MPC::build_stateless_chain_start_layout(pk_seed, keypair, chain);
+    }
+
+    MPC::StatefulChainHashLayout step_layout(
+        const unsigned char* pk_seed,
+        uint32_t keypair,
+        bool stateful,
+        uint32_t chain,
+        uint32_t hash_index)
+    {
+        if (stateful)
+        {
+            return MPC::build_stateful_chain_step_layout(pk_seed, keypair, chain, hash_index);
+        }
+
+        return MPC::build_stateless_chain_step_layout(pk_seed, keypair, chain, hash_index);
+    }
 }
 
 namespace MPC
 {
-    LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
+    LibOteStatefulLeafBatchResult libote_secure_wots_leaf_chain_cache_gmw(
         const std::array<unsigned char, N>& lhs_seed_share,
         const std::array<unsigned char, N>& rhs_seed_share,
         const unsigned char* pk_seed,
-        uint32_t q,
+        uint32_t keypair,
+        bool stateful,
         LibOteStatefulLeafGmwMetrics* metrics)
     {
-        if (q == 0 || q > HSF + 1)
+        if (stateful && (keypair == 0 || keypair > HSF + 1))
         {
             throw std::runtime_error("stateful leaf batch expects q in [1, HSF + 1]");
         }
@@ -64,7 +94,7 @@ namespace MPC
         start_jobs.reserve(L);
         for (uint32_t chain = 0; chain < L; ++chain)
         {
-            const auto layout = build_stateful_chain_start_layout(pk_seed, q, chain);
+            const auto layout = start_layout(pk_seed, keypair, stateful, chain);
             start_jobs.push_back(make_chain_job(layout, lhs_seed_share.data(), rhs_seed_share.data()));
         }
 
@@ -89,7 +119,7 @@ namespace MPC
             step_jobs.reserve(L);
             for (uint32_t chain = 0; chain < L; ++chain)
             {
-                const auto layout = build_stateful_chain_step_layout(pk_seed, q, chain, step - 1);
+                const auto layout = step_layout(pk_seed, keypair, stateful, chain, step - 1);
                 const auto prev_offset = leaf_cache_offset(chain, step - 1);
                 step_jobs.push_back(make_chain_job(
                     layout,
@@ -130,12 +160,39 @@ namespace MPC
 
         return result;
     }
+
+    LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
+        const std::array<unsigned char, N>& lhs_seed_share,
+        const std::array<unsigned char, N>& rhs_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t q,
+        LibOteStatefulLeafGmwMetrics* metrics)
+    {
+        return libote_secure_wots_leaf_chain_cache_gmw(
+            lhs_seed_share,
+            rhs_seed_share,
+            pk_seed,
+            q,
+            true,
+            metrics);
+    }
 }
 
 #else
 
 namespace MPC
 {
+    LibOteStatefulLeafBatchResult libote_secure_wots_leaf_chain_cache_gmw(
+        const std::array<unsigned char, N>&,
+        const std::array<unsigned char, N>&,
+        const unsigned char*,
+        uint32_t,
+        bool,
+        LibOteStatefulLeafGmwMetrics*)
+    {
+        throw std::runtime_error("libOTe stateful leaf backend is not enabled in this build");
+    }
+
     LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
         const std::array<unsigned char, N>&,
         const std::array<unsigned char, N>&,

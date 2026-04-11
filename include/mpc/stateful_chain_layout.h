@@ -20,9 +20,20 @@ namespace MPC
         uint32_t q,
         uint32_t chain);
 
+    StatefulChainHashLayout build_stateless_chain_start_layout(
+        const unsigned char* pk_seed,
+        uint32_t idx,
+        uint32_t chain);
+
     StatefulChainHashLayout build_stateful_chain_step_layout(
         const unsigned char* pk_seed,
         uint32_t q,
+        uint32_t chain,
+        uint32_t hash_index);
+
+    StatefulChainHashLayout build_stateless_chain_step_layout(
+        const unsigned char* pk_seed,
+        uint32_t idx,
         uint32_t chain,
         uint32_t hash_index);
 

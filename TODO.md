@@ -830,13 +830,46 @@ Follow-up:
 - if reproducible micro-benchmarks are needed later, make determinism an
   explicit opt-in test mode rather than the default runtime behavior.
 
+### 39. Finish the full real setup path with a dedicated top-stateless MPC seam
+
+Decision:
+
+- add a dedicated `secure_top_xmss_leaf_batch(...)` kernel seam for the top
+  stateless `PK.sl` leaves, generalize the libOTe leaf worker so it can handle
+  both stateful and stateless leaves, and keep reduced-range debugging knobs
+  plus bounded setup parallelism around that full path.
+
+Reason:
+
+- the stateful cache was already real MPC, so the remaining setup gap was the
+  cleartext top stateless fallback;
+- on 2026-04-11, the updated branch passed:
+  - the cleartext reference/layout test slice,
+  - reduced-range libOTe smokes at `top_xmss_leaf_range=1`, `2`, and `8`,
+  - the reduced-range remote fault runner,
+  - and one full setup run on `shrinks-dev` with
+    `SHRINCS_LIBOTE_SETUP_THREADS=16`;
+- that full run finished in about `5209 s` (`1h 26m 49s`), the resulting setup
+  inspected cleanly, the first signature took about `1227 ms`, and verification
+  returned `valid=true`.
+
+Follow-up:
+
+- the full setup path now exists, but it badly misses the old one-minute target,
+  so decide whether the next branch should target performance before CI;
+- keep the reduced-range knobs for stateful and top-stateless leaves because
+  they are now the practical way to validate faults and quick smokes;
+- harden the long remote libOTe runner path so multi-minute / hour-scale runs do
+  not depend on manual SSH keepalive options.
+
 ## Next Implementation Steps
 
-1. Replace the remaining cleartext-backed top stateless `PK.sl` derivation with
-   a real libOTe-backed batch path.
-2. Keep the long remote libOTe setup path durable enough to survive the now
+1. Keep the long remote libOTe setup path durable enough to survive the now
    multi-minute setup runs while the protocol work continues.
-3. Only after the full real-MPC setup path is in place, decide how much CI /
+2. Decide whether to spend the next branch on setup/sign performance before CI,
+   because the first full real setup run is about `1h 26m 49s` on
+   `shrinks-dev`.
+3. Only after that choice is explicit, decide how much CI /
    developer-UX work is worth doing before the next protocol branch.
 
 ## Remote Work Notes

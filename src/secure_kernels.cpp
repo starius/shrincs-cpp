@@ -34,6 +34,14 @@ namespace MPC
         return public_material;
     }
 
+    std::vector<unsigned char> CleartextSimulatorKernels::secure_top_xmss_leaf_batch(
+        const DealerlessSeedShares& lhs,
+        const DealerlessSeedShares& rhs)
+    {
+        auto combined = combine_dealerless_seed_shares(lhs, rhs);
+        return derive_top_stateless_leaves(combined.sk_seed.data(), combined.pk_seed.data());
+    }
+
     std::array<unsigned char, R_LEN> CleartextSimulatorKernels::secure_prf_msg(
         const DealerlessSeedShares& lhs,
         const DealerlessSeedShares& rhs,

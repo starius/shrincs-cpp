@@ -20,8 +20,9 @@ namespace
 
     MPC::StatefulChainHashLayout make_layout(
         const unsigned char* pk_seed,
+        uint32_t layer,
         uint32_t type,
-        uint32_t q,
+        uint32_t keypair,
         uint32_t chain,
         uint32_t hash_index)
     {
@@ -30,12 +31,16 @@ namespace
 
         std::memcpy(layout.block0.data(), pk_seed, N);
 
-        setLayerAddress(adrs.data(), 0);
+        setLayerAddress(adrs.data(), layer);
         setTreeAddress(adrs.data(), 0, 0);
         setTypeAndClear(adrs.data(), type);
-        setKeyPairAddress(adrs.data(), q);
+        setKeyPairAddress(adrs.data(), keypair);
         setChainAddress(adrs.data(), chain);
         if (type == SF_WOTS_HASH)
+        {
+            setHashAddress(adrs.data(), hash_index);
+        }
+        if (type == SL_WOTS_HASH)
         {
             setHashAddress(adrs.data(), hash_index);
         }
@@ -55,7 +60,15 @@ namespace MPC
         uint32_t q,
         uint32_t chain)
     {
-        return make_layout(pk_seed, SF_WOTS_PRF, q, chain, 0);
+        return make_layout(pk_seed, 0, SF_WOTS_PRF, q, chain, 0);
+    }
+
+    StatefulChainHashLayout build_stateless_chain_start_layout(
+        const unsigned char* pk_seed,
+        uint32_t idx,
+        uint32_t chain)
+    {
+        return make_layout(pk_seed, D - 1, SL_WOTS_PRF, idx, chain, 0);
     }
 
     StatefulChainHashLayout build_stateful_chain_step_layout(
@@ -64,7 +77,16 @@ namespace MPC
         uint32_t chain,
         uint32_t hash_index)
     {
-        return make_layout(pk_seed, SF_WOTS_HASH, q, chain, hash_index);
+        return make_layout(pk_seed, 0, SF_WOTS_HASH, q, chain, hash_index);
+    }
+
+    StatefulChainHashLayout build_stateless_chain_step_layout(
+        const unsigned char* pk_seed,
+        uint32_t idx,
+        uint32_t chain,
+        uint32_t hash_index)
+    {
+        return make_layout(pk_seed, D - 1, SL_WOTS_HASH, idx, chain, hash_index);
     }
 
     std::array<unsigned char, 64> assemble_stateful_chain_secret_block(

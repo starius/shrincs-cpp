@@ -42,6 +42,10 @@ namespace MPC
         const unsigned char* sk_seed,
         const unsigned char* pk_seed,
         std::vector<unsigned char>* stateful_chain_cache_out = nullptr);
+    std::array<unsigned char, N> derive_top_stateless_leaf_from_endpoints(
+        const unsigned char* endpoints,
+        const unsigned char* pk_seed,
+        uint32_t idx);
     std::vector<unsigned char> derive_top_stateless_leaves(
         const unsigned char* sk_seed,
         const unsigned char* pk_seed);

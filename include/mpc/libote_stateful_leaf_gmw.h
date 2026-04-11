@@ -25,6 +25,14 @@ namespace MPC
         std::vector<unsigned char> endpoints;
     };
 
+    LibOteStatefulLeafBatchResult libote_secure_wots_leaf_chain_cache_gmw(
+        const std::array<unsigned char, N>& lhs_seed_share,
+        const std::array<unsigned char, N>& rhs_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t keypair,
+        bool stateful,
+        LibOteStatefulLeafGmwMetrics* metrics = nullptr);
+
     LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
         const std::array<unsigned char, N>& lhs_seed_share,
         const std::array<unsigned char, N>& rhs_seed_share,

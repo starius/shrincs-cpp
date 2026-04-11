@@ -7,6 +7,8 @@ REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
 ITERS="${1:-3}"
 MESSAGE_HEX="${2:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}"
 REMOTE_RANGE_EXPORT=""
+REMOTE_TOP_RANGE_EXPORT=""
+REMOTE_THREADS_EXPORT=""
 
 if ! [[ "${ITERS}" =~ ^[1-9][0-9]*$ ]]; then
   echo "remote-mpc-libote-bench expects a positive integer warm-run count" >&2
@@ -15,6 +17,12 @@ fi
 
 if [[ -n "${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-}" ]]; then
   printf -v REMOTE_RANGE_EXPORT "export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=%q" "${SHRINCS_LIBOTE_STATEFUL_Q_RANGE}"
+fi
+if [[ -n "${SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE:-}" ]]; then
+  printf -v REMOTE_TOP_RANGE_EXPORT "export SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=%q" "${SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE}"
+fi
+if [[ -n "${SHRINCS_LIBOTE_SETUP_THREADS:-}" ]]; then
+  printf -v REMOTE_THREADS_EXPORT "export SHRINCS_LIBOTE_SETUP_THREADS=%q" "${SHRINCS_LIBOTE_SETUP_THREADS}"
 fi
 
 "${ROOT_DIR}/tools/remote-sync.sh"
@@ -27,7 +35,11 @@ ssh "${REMOTE}" "
   set -euo pipefail
   cd '${REMOTE_DIR}'
   ${REMOTE_RANGE_EXPORT}
+  ${REMOTE_TOP_RANGE_EXPORT}
+  ${REMOTE_THREADS_EXPORT}
   Q_RANGE=\${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-207}
+  TOP_Q_RANGE=\${SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE:-4096}
+  SETUP_THREADS=\${SHRINCS_LIBOTE_SETUP_THREADS:-8}
 
   extract_metric() {
     local output=\"\$1\"
@@ -64,6 +76,8 @@ ssh "${REMOTE}" "
   echo \"build_type=Release\"
   echo \"warm_samples=${ITERS}\"
   echo \"stateful_q_range=\${Q_RANGE}\"
+  echo \"top_xmss_leaf_range=\${TOP_Q_RANGE}\"
+  echo \"setup_threads=\${SETUP_THREADS}\"
 
   echo '== prf_msg =='
   PRF_COLD_OUT=\$("\${PRF_BIN}" prf-smoke)

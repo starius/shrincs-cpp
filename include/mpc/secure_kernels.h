@@ -21,6 +21,9 @@ namespace MPC
                 const DealerlessSeedShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) = 0;
+            virtual std::vector<unsigned char> secure_top_xmss_leaf_batch(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs) = 0;
             virtual std::array<unsigned char, R_LEN> secure_prf_msg(
                 const DealerlessSeedShares& lhs,
                 const DealerlessSeedShares& rhs,
@@ -37,6 +40,9 @@ namespace MPC
                 const DealerlessSeedShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override;
+            std::vector<unsigned char> secure_top_xmss_leaf_batch(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs) override;
             std::array<unsigned char, R_LEN> secure_prf_msg(
                 const DealerlessSeedShares& lhs,
                 const DealerlessSeedShares& rhs,

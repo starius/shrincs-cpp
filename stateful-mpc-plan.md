@@ -192,6 +192,15 @@ Current timing snapshot from the green branch on 2026-04-11:
   - this proves the full stateful cache can now be generated through the real
     libOTe backend, but it also shows why the remaining `PK.sl` work must use
     the remote box carefully.
+- full real setup (`q<=207`, top stateless range `<=4096`,
+  `SHRINCS_LIBOTE_SETUP_THREADS=16`):
+  - a fresh-state remote setup completed in about `5209 s` (`1h 26m 49s`) on
+    `shrinks-dev`;
+  - the resulting setup passed direct `inspect`, first `sign`, and `verify`;
+  - the measured first-sign runtime on that persisted setup was about
+    `1227 ms`;
+  - this is the first honest end-to-end pubkey-generation / signature timing
+    snapshot for the full real-MPC PoC on the current branch.
 
 Widened-range validation on 2026-04-11:
 
@@ -234,17 +243,21 @@ Another AI continuing from here should assume:
   because `tools/remote-sync.sh` excludes `.git`;
 - the optional libOTe backend now generates the full stateful `q=1..HSF+1`
   range by default;
-- a fresh-state full-range remote setup completed in about `3111 s` on
-  `shrinks-dev` and the resulting setup passed direct `inspect`, `sign`, and
-  `verify`;
-- the older `q<=2` and `q<=4` runs are still useful historical widening data,
-  but they are no longer the honest description of the default path;
+- the top stateless `PK.sl` path also now has a real MPC seam and a full remote
+  setup run on `shrinks-dev`;
+- the first full real setup run completed in about `5209 s` with
+  `SHRINCS_LIBOTE_SETUP_THREADS=16`, and the resulting setup passed direct
+  `inspect`, `sign`, and `verify`;
+- the older `q<=2`, `q<=4`, and stateful-only full-range runs are still useful
+  historical widening data, but they are no longer the honest description of
+  the current full setup path;
 - the remote `libOTe` silent bootstrap is now trimmed to library-only targets,
   although it still relies on runtime patching of upstream CMake files;
-- the remaining protocol work is now narrower:
-  - replace the still-cleartext top stateless `PK.sl` derivation,
-  - and keep the long remote setup path durable while that final setup surface
-    moves into MPC.
+- the remaining work is no longer setup completeness:
+  - keep the long remote setup path durable for hour-scale runs,
+  - decide whether performance work should come before CI / developer UX,
+  - and decide how much of the current reduced-range validation surface should
+    stay operator-facing.
 
 Latest commits relevant to the current handoff:
 
@@ -271,12 +284,16 @@ What the new branch does:
 - extracts a reusable libOTe two-block SHA-256 GMW batch primitive with
   explicit public-word masks;
 - adds fixed-layout helpers for the stateful chain-start and chain-step hashes;
-- implements a real libOTe stateful-leaf cache generator for one `q`;
+- implements real libOTe leaf generators for both stateful and top-stateless
+  WOTS leaves;
 - injects that real leaf backend into the optional libOTe
   `secure_wots_chain_batch(...)` path for the full stateful range by default,
   while still keeping `SHRINCS_LIBOTE_STATEFUL_Q_RANGE` as a reduced-range
   debugging knob;
-- leaves the top stateless `PK.sl` setup path cleartext-backed for now.
+- adds a dedicated `secure_top_xmss_leaf_batch(...)` seam for the top stateless
+  `PK.sl` layer, with `SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE` as a reduced-range
+  debugging knob and `SHRINCS_LIBOTE_SETUP_THREADS` as the bounded setup
+  parallelism knob.
 
 Immediate continuation protocol:
 
@@ -289,9 +306,11 @@ Immediate continuation protocol:
    - treat the old `q<=2` and `q<=4` numbers as historical widening data only,
    - and treat the new `3111 s` full-range setup run as the current real
      stateful baseline on `shrinks-dev`.
-3. Finish setup MPC:
-   - replace the cleartext top stateless `PK.sl` derivation.
-4. Keep the current fault runner green while setup work continues:
+3. Treat the current full setup result correctly:
+   - the branch now has one full real setup run at about `5209 s` with
+     `SHRINCS_LIBOTE_SETUP_THREADS=16`,
+   - and one first-sign timing at about `1227 ms`.
+4. Keep the current fault runner green while longer setup work continues:
    - duplicate-`sid`,
    - rollback mismatch,
    - transcript-history mismatch,
@@ -300,8 +319,7 @@ Immediate continuation protocol:
 Acceptance criteria for the next branch:
 
 - the new full-range stateful baseline stays green;
-- the remaining cleartext setup surface shrinks to `PK.sl` only and then
-  disappears;
+- the new full real setup path stays green;
 - the remote validation path remains usable even when setup runs for tens of
   minutes.
 
@@ -1308,19 +1326,21 @@ Current status:
   target the stateful batch without owning the top stateless layer yet;
 - `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
 - `PARTIAL`: this now goes through the right offline batch seam, and the
-  optional libOTe backend replaces the full stateful range with real MPC
-  results before persistence;
-- `PARTIAL`: fresh-state setup is now validated remotely with a full real-MPC
-  stateful cache and a valid first `inspect` / `sign` / `verify` cycle on the
-  resulting persisted setup;
-- `PARTIAL`: the remaining cleartext-backed part of offline setup is now the
-  top stateless `PK.sl` derivation only;
+  optional libOTe backend replaces the full stateful range and the top
+  stateless `PK.sl` leaves with real MPC results before persistence;
+- `DONE`: fresh-state setup is now validated remotely with a full real-MPC
+  setup and a valid first `inspect` / `sign` / `verify` cycle on the resulting
+  persisted setup;
 - `PARTIAL`: initial setup timing on `shrinks-dev` now includes:
   - about `15517 ms` average at the old hybrid `q=1` path over three runs,
   - about `30503 ms` average at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` over two
     runs,
   - about `3111 s` for one full-range stateful setup run,
-  but the methodology is still exploratory and the `PK.sl` path is not yet MPC.
+  - about `5209 s` for one full real setup run at
+    `SHRINCS_LIBOTE_SETUP_THREADS=16`,
+  with the first-sign runtime on that full setup at about `1227 ms`;
+- `OPEN`: the current full real setup path is far above the old one-minute
+  target, so the remaining question is now performance, not completeness.
 
 ### Phase 6: Implement End-to-End Stateful Signing `PARTIAL`
 

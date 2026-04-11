@@ -12,10 +12,14 @@
 
 #include <algorithm>
 #include <arpa/inet.h>
+#include <atomic>
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <exception>
+#include <mutex>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 
@@ -586,6 +590,115 @@ namespace
         return static_cast<uint32_t>(parsed);
     }
 
+    uint32_t configured_setup_parallelism()
+    {
+        const uint32_t hardware_threads = std::thread::hardware_concurrency();
+        const uint32_t default_threads =
+            hardware_threads == 0 ? 1u : std::min<uint32_t>(8u, hardware_threads);
+
+        const char* raw = std::getenv("SHRINCS_LIBOTE_SETUP_THREADS");
+        if (raw == nullptr || *raw == '\0')
+        {
+            return default_threads;
+        }
+
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(raw, &end, 10);
+        if (end == raw || *end != '\0' || parsed == 0)
+        {
+            throw std::runtime_error("SHRINCS_LIBOTE_SETUP_THREADS must be a positive integer");
+        }
+
+        return static_cast<uint32_t>(parsed);
+    }
+
+    uint32_t configured_top_stateless_leaf_range()
+    {
+        constexpr uint32_t kDefaultRange = 1u << H_PRIME;
+
+        const char* raw = std::getenv("SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE");
+        if (raw == nullptr || *raw == '\0')
+        {
+            return kDefaultRange;
+        }
+
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(raw, &end, 10);
+        if (end == raw || *end != '\0' || parsed == 0 || parsed > static_cast<unsigned long>(kDefaultRange))
+        {
+            throw std::runtime_error("SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE must be an integer in [1, 1 << H_PRIME]");
+        }
+
+        return static_cast<uint32_t>(parsed);
+    }
+
+    template <typename Task>
+    void parallel_indexed(uint32_t item_count, Task&& task)
+    {
+        if (item_count == 0)
+        {
+            return;
+        }
+
+        const uint32_t worker_count = std::min(item_count, configured_setup_parallelism());
+        if (worker_count <= 1)
+        {
+            for (uint32_t i = 0; i < item_count; ++i)
+            {
+                task(i);
+            }
+            return;
+        }
+
+        std::atomic<uint32_t> next_index{0};
+        std::atomic<bool> stop{false};
+        std::exception_ptr first_error;
+        std::mutex error_mutex;
+        std::vector<std::thread> workers;
+        workers.reserve(worker_count);
+
+        for (uint32_t worker = 0; worker < worker_count; ++worker)
+        {
+            workers.emplace_back([&]() {
+                while (!stop.load(std::memory_order_relaxed))
+                {
+                    const uint32_t index = next_index.fetch_add(1, std::memory_order_relaxed);
+                    if (index >= item_count)
+                    {
+                        break;
+                    }
+
+                    try
+                    {
+                        task(index);
+                    }
+                    catch (...)
+                    {
+                        {
+                            std::lock_guard<std::mutex> lock(error_mutex);
+                            if (first_error == nullptr)
+                            {
+                                first_error = std::current_exception();
+                            }
+                        }
+                        stop.store(true, std::memory_order_relaxed);
+                        break;
+                    }
+                }
+            });
+        }
+
+        for (auto& worker : workers)
+        {
+            worker.join();
+        }
+
+        if (first_error != nullptr)
+        {
+            std::rethrow_exception(first_error);
+        }
+    }
+
     void inject_stateful_leaf_batch(
         uint32_t q,
         const MPC::LibOteStatefulLeafBatchResult& leaf_result,
@@ -630,6 +743,43 @@ namespace
         }
     }
 
+    void validate_stateful_leaf_batch(
+        uint32_t q,
+        const MPC::LibOteStatefulLeafBatchResult& leaf_result,
+        const std::vector<unsigned char>& share0,
+        const std::vector<unsigned char>& share1,
+        const MPC::StatefulSetupPublicMaterial& public_material)
+    {
+        const size_t base_offset = MPC::stateful_chain_cache_offset(q, 0, 0);
+        std::vector<unsigned char> reference_cache(leaf_result.left_cache.size());
+        for (size_t i = 0; i < reference_cache.size(); ++i)
+        {
+            reference_cache[i] = share0[base_offset + i] ^ share1[base_offset + i];
+        }
+
+        std::vector<unsigned char> recombined_cache(leaf_result.left_cache.size());
+        for (size_t i = 0; i < recombined_cache.size(); ++i)
+        {
+            recombined_cache[i] = leaf_result.left_cache[i] ^ leaf_result.right_cache[i];
+        }
+
+        if (recombined_cache != reference_cache)
+        {
+            throw std::runtime_error(
+                "libOTe stateful leaf backend mismatch for q=" + std::to_string(q));
+        }
+
+        const size_t endpoint_offset = MPC::stateful_endpoint_offset(q, 0);
+        if (!std::equal(
+                leaf_result.endpoints.begin(),
+                leaf_result.endpoints.end(),
+                public_material.stateful_endpoints.begin() + endpoint_offset))
+        {
+            throw std::runtime_error(
+                "libOTe stateful leaf endpoints mismatch for q=" + std::to_string(q));
+        }
+    }
+
     class LibOtePrfMsgGmwKernels : public MPC::SecureKernels
     {
         public:
@@ -659,8 +809,8 @@ namespace
                     share1.resize(static_cast<size_t>(HSF + 1) * L * W * N);
                 }
 
-                for (uint32_t q = 1; q <= q_range; ++q)
-                {
+                parallel_indexed(q_range, [&](uint32_t index) {
+                    const uint32_t q = index + 1;
                     auto leaf_result = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
                         lhs.seed_share,
                         rhs.seed_share,
@@ -670,40 +820,63 @@ namespace
 
                     if (hybrid_range)
                     {
-                        const size_t base_offset = MPC::stateful_chain_cache_offset(q, 0, 0);
-                        std::vector<unsigned char> reference_cache(leaf_result.left_cache.size());
-                        for (size_t i = 0; i < reference_cache.size(); ++i)
-                        {
-                            reference_cache[i] = share0[base_offset + i] ^ share1[base_offset + i];
-                        }
-
-                        std::vector<unsigned char> recombined_cache(leaf_result.left_cache.size());
-                        for (size_t i = 0; i < recombined_cache.size(); ++i)
-                        {
-                            recombined_cache[i] = leaf_result.left_cache[i] ^ leaf_result.right_cache[i];
-                        }
-
-                        if (recombined_cache != reference_cache)
-                        {
-                            throw std::runtime_error(
-                                "libOTe stateful leaf backend mismatch for q=" + std::to_string(q));
-                        }
-
-                        const size_t endpoint_offset = MPC::stateful_endpoint_offset(q, 0);
-                        if (!std::equal(
-                                leaf_result.endpoints.begin(),
-                                leaf_result.endpoints.end(),
-                                public_material.stateful_endpoints.begin() + endpoint_offset))
-                        {
-                            throw std::runtime_error(
-                                "libOTe stateful leaf endpoints mismatch for q=" + std::to_string(q));
-                        }
+                        validate_stateful_leaf_batch(q, leaf_result, share0, share1, public_material);
                     }
 
                     inject_stateful_leaf_batch(q, leaf_result, share0, share1, public_material);
-                }
+                });
 
                 return public_material;
+            }
+
+            std::vector<unsigned char> secure_top_xmss_leaf_batch(
+                const MPC::DealerlessSeedShares& lhs,
+                const MPC::DealerlessSeedShares& rhs) override
+            {
+                auto combined = combine_dealerless_seed_shares(lhs, rhs);
+                const uint32_t leaf_range = configured_top_stateless_leaf_range();
+                const bool hybrid_range = leaf_range < (1u << H_PRIME);
+                std::vector<unsigned char> top_stateless_leaves;
+
+                if (hybrid_range)
+                {
+                    top_stateless_leaves = m_cleartext.secure_top_xmss_leaf_batch(lhs, rhs);
+                }
+                else
+                {
+                    top_stateless_leaves.resize((1u << H_PRIME) * N);
+                }
+
+                parallel_indexed(leaf_range, [&](uint32_t idx) {
+                    auto leaf_result = MPC::libote_secure_wots_leaf_chain_cache_gmw(
+                        lhs.seed_share,
+                        rhs.seed_share,
+                        combined.pk_seed.data(),
+                        idx,
+                        false,
+                        nullptr);
+                    const auto leaf = MPC::derive_top_stateless_leaf_from_endpoints(
+                        leaf_result.endpoints.data(),
+                        combined.pk_seed.data(),
+                        idx);
+
+                    if (hybrid_range &&
+                        !std::equal(
+                            leaf.begin(),
+                            leaf.end(),
+                            top_stateless_leaves.begin() + static_cast<size_t>(idx) * N))
+                    {
+                        throw std::runtime_error(
+                            "libOTe top stateless leaf mismatch for idx=" + std::to_string(idx));
+                    }
+
+                    std::copy(
+                        leaf.begin(),
+                        leaf.end(),
+                        top_stateless_leaves.begin() + static_cast<size_t>(idx) * N);
+                });
+
+                return top_stateless_leaves;
             }
 
             std::array<unsigned char, R_LEN> secure_prf_msg(
