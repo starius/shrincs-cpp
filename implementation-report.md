@@ -287,8 +287,10 @@ Validated on `shrinks-dev`:
 
 - duplicate-`sid` replay through `mpc_simulator_libote` fails with
   `Session id already exists` and does not consume an extra `q`;
-- one-party state-log rollback fails with `Party state logs disagree on q`
-  before a new reservation is made;
+- one-party state-log rollback fails with `Party state logs disagree on session
+  history` before a new reservation is made;
+- transcript-history tampering with unchanged `next_q` also fails with
+  `Party state logs disagree on session history`;
 - late wrong-share corruption through `mpc_simulator_libote wrong-share-burn`
   burns both sessions and retains the bound transcript hash.
 
@@ -318,7 +320,8 @@ There is now a real malicious-secure online backend for `secure_prf_msg(...)`,
 validated remotely and exercised through:
 
 - happy-path end-to-end stateful signing;
-- replay/rollback/wrong-share fault handling in the operator-facing libOTe CLI.
+- replay/rollback/transcript-history/wrong-share fault handling in the
+  operator-facing libOTe CLI.
 
 What is still missing is:
 
@@ -378,8 +381,8 @@ Not delivered yet:
 - a real secure offline chain-generation backend;
 - networked benchmark numbers for the real MPC kernels beyond the current
   single-machine remote timings;
-- stale-transcript / partial-log tampering coverage beyond the current
-  replay/rollback/wrong-share checks;
+- malformed / partial-log tampering coverage beyond the current
+  replay/rollback/transcript-history/wrong-share checks;
 - CI coverage for the remote-heavy workflow.
 
 ## Current Recommended Next Step
@@ -388,7 +391,7 @@ The next implementation step should be:
 
 1. stabilize the new benchmark runner with larger samples, warm/cold separation,
    and network-volume reporting;
-2. fill the remaining stale-transcript / partial-log tampering gaps;
+2. fill the remaining malformed / partial-log tampering gaps;
 3. decide whether the next real-MPC branch should extend into offline
    chain-cache generation or pause for hardening/performance work first.
 
@@ -420,8 +423,8 @@ The current repository state is:
 - malicious/PQ OT substrate validated;
 - first real online secret kernel implemented and remotely validated;
 - end-to-end stateful-sign smoke completed with that real online backend;
-- operator-facing replay/rollback/wrong-share fault coverage added for the
-  libOTe CLI;
+- operator-facing replay/rollback/transcript-history/wrong-share fault coverage
+  added for the libOTe CLI;
 - first remote benchmark runner added for the real backend path.
 
 The main blocker now is no longer the online kernel. The blocker is moving that

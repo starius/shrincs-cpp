@@ -99,7 +99,7 @@ The next concrete implementation steps are:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
-2. fill the remaining stale-transcript / partial-log tampering gaps around the
+2. fill the remaining malformed / partial-log tampering gaps around the
    real backend path;
 3. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
@@ -1014,11 +1014,16 @@ Current status:
 - `DONE`: a dedicated remote fault runner now validates:
   - duplicate-`sid` rejection,
   - rollback mismatch,
+  - transcript-history mismatch,
   - and late wrong-share burn
   through the real libOTe simulator CLI;
+- `DONE`: simulator signing now compares full prior session history across the
+  two party logs before starting a new sign;
+- `DONE`: local simulator tests now cover transcript-history tampering with
+  unchanged `next_q`;
 - `PARTIAL`: tampering tests exist for commitments, transcript binding, replay,
   rollback, and early/late fault separation;
-- `OPEN`: stale-transcript / partial-log tampering coverage is still incomplete.
+- `OPEN`: malformed / partial-log tampering coverage is still incomplete.
 
 ### Phase 8: Performance Pass `PARTIAL`
 
