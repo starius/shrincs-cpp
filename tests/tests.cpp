@@ -496,6 +496,45 @@ TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
     EXPECT_EQ(actual, expected);
 }
 
+TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
+    MPC::DealerlessSeedShares lhs{};
+    MPC::DealerlessSeedShares rhs{};
+    for (size_t i = 0; i < N; i++) {
+        lhs.seed_share[i] = static_cast<unsigned char>(0x11 + i);
+        lhs.prf_share[i] = static_cast<unsigned char>(0x31 + i);
+        lhs.pk_seed_share[i] = static_cast<unsigned char>(0x51 + i);
+        rhs.seed_share[i] = static_cast<unsigned char>(0x91 + i);
+        rhs.prf_share[i] = static_cast<unsigned char>(0xB1 + i);
+        rhs.pk_seed_share[i] = static_cast<unsigned char>(0xD1 + i);
+    }
+
+    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    std::vector<unsigned char> share0;
+    std::vector<unsigned char> share1;
+    MPC::CleartextSimulatorKernels kernels;
+    auto public_material = kernels.secure_wots_chain_batch(lhs, rhs, share0, share1);
+    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, combined.pk_seed.data());
+    auto direct = MPC::derive_stateful_setup_artifacts(combined.sk_seed.data(), combined.pk_seed.data());
+
+    ASSERT_EQ(share0.size(), direct.stateful_chain_cache.size());
+    ASSERT_EQ(share1.size(), direct.stateful_chain_cache.size());
+
+    std::vector<unsigned char> recombined(share0.size());
+    for (size_t i = 0; i < share0.size(); i++) {
+        recombined[i] = share0[i] ^ share1[i];
+    }
+
+    EXPECT_EQ(recombined, direct.stateful_chain_cache);
+    EXPECT_EQ(public_material.stateful_chain_commitments, direct.stateful_chain_commitments);
+    EXPECT_EQ(assembled.stateful_chain_commitments, direct.stateful_chain_commitments);
+    EXPECT_EQ(assembled.stateful_leaves, direct.stateful_leaves);
+    EXPECT_EQ(assembled.stateful_auth_cache, direct.stateful_auth_cache);
+    EXPECT_EQ(assembled.top_stateless_leaves, direct.top_stateless_leaves);
+    EXPECT_EQ(assembled.sf, direct.sf);
+    EXPECT_EQ(assembled.sl, direct.sl);
+    EXPECT_EQ(assembled.pk.root, direct.pk.root);
+}
+
 TEST(MPCPrfMsgLayoutTest, StatefulLayoutMatchesCurrentTwoBlockEncoding) {
     std::array<unsigned char, N> sk_prf{};
     std::array<unsigned char, N> pk_seed{};

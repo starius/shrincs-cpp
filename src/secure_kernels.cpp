@@ -9,11 +9,19 @@ namespace MPC
         return sample_dealerless_seed_shares();
     }
 
-    void CleartextSimulatorKernels::split_stateful_chain_cache(
-        const std::vector<unsigned char>& clear_cache,
+    StatefulSetupPublicMaterial CleartextSimulatorKernels::secure_wots_chain_batch(
+        const DealerlessSeedShares& lhs,
+        const DealerlessSeedShares& rhs,
         std::vector<unsigned char>& share0,
         std::vector<unsigned char>& share1)
     {
+        auto combined = combine_dealerless_seed_shares(lhs, rhs);
+        std::vector<unsigned char> clear_cache;
+        auto public_material = derive_stateful_setup_public_material(
+            combined.sk_seed.data(),
+            combined.pk_seed.data(),
+            &clear_cache);
+
         share0.resize(clear_cache.size());
         share1.resize(clear_cache.size());
 
@@ -22,6 +30,8 @@ namespace MPC
         {
             share1[i] = share0[i] ^ clear_cache[i];
         }
+
+        return public_material;
     }
 
     std::array<unsigned char, R_LEN> CleartextSimulatorKernels::secure_prf_msg(

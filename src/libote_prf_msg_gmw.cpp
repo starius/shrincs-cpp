@@ -575,12 +575,13 @@ namespace
                 return m_cleartext.sample_seed_shares();
             }
 
-            void split_stateful_chain_cache(
-                const std::vector<unsigned char>& clear_cache,
+            MPC::StatefulSetupPublicMaterial secure_wots_chain_batch(
+                const MPC::DealerlessSeedShares& lhs,
+                const MPC::DealerlessSeedShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override
             {
-                m_cleartext.split_stateful_chain_cache(clear_cache, share0, share1);
+                return m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
             }
 
             std::array<unsigned char, R_LEN> secure_prf_msg(

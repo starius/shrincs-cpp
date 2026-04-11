@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "mpc/protocol.h"
+#include "mpc/stateful_setup.h"
 
 namespace MPC
 {
@@ -15,8 +16,9 @@ namespace MPC
             virtual ~SecureKernels() = default;
 
             virtual DealerlessSeedShares sample_seed_shares() = 0;
-            virtual void split_stateful_chain_cache(
-                const std::vector<unsigned char>& clear_cache,
+            virtual StatefulSetupPublicMaterial secure_wots_chain_batch(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) = 0;
             virtual std::array<unsigned char, R_LEN> secure_prf_msg(
@@ -30,8 +32,9 @@ namespace MPC
     {
         public:
             DealerlessSeedShares sample_seed_shares() override;
-            void split_stateful_chain_cache(
-                const std::vector<unsigned char>& clear_cache,
+            StatefulSetupPublicMaterial secure_wots_chain_batch(
+                const DealerlessSeedShares& lhs,
+                const DealerlessSeedShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override;
             std::array<unsigned char, R_LEN> secure_prf_msg(
