@@ -534,22 +534,56 @@ Follow-up:
 - the next real backend work should stay focused on replacing the stateful
   batch logic behind the narrowed seam.
 
+### 26. Use a hybrid `q=1` offline backend before widening to the full stateful range
+
+Decision:
+
+- make the first real offline backend milestone a **single-stateful-leaf**
+  implementation for `q=1`, and inject that under `secure_wots_chain_batch(...)`
+  in the optional libOTe path, while keeping `q >= 2` cleartext-backed for now.
+
+Reason:
+
+- this is the smallest change that proves the real offline backend can flow
+  through the main simulator/setup/signing seam rather than living only in a
+  standalone tool;
+- after a fresh setup, the first reserved signature already uses `q=1`, so this
+  gives one complete end-to-end path with:
+  - real malicious/PQ offline stateful leaf generation,
+  - real malicious/PQ online `prf_msg`,
+  - and the unchanged standard SHRINCS verifier;
+- it avoids overcommitting to full setup MPC before there is any benchmark data
+  for the per-leaf batch.
+
+Follow-up:
+
+- keep the leaf batch generic enough to widen from `q=1` to more stateful
+  leaves later;
+- once the libOTe leaf batch is validated and benchmarked, decide whether the
+  next expansion is:
+  - more `q` values under the same seam,
+  - or a change in share-authentication / commitment handling.
+
 ## Next Implementation Steps
 
-1. Stabilize the remote benchmark methodology:
+1. Re-run remote validation once `shrinks-dev` is reachable again:
+   - new chain-layout tests,
+   - the new standalone libOTe stateful-leaf smoke,
+   - and the libOTe simulator smoke with the hybrid `q=1` setup path.
+2. Stabilize the remote benchmark methodology:
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-2. Start the first real offline backend work behind the now-narrowed
-   `secure_wots_chain_batch(...)` seam:
-   - stateful-only,
-   - with public endpoint opening preserved.
-3. Fill the remaining malicious-fault gaps:
+3. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
+   acceptable:
+   - next small step: a configurable `q` range,
+   - not the whole setup at once.
+4. Fill the remaining malicious-fault gaps:
    - malformed or partial-log tampering cases that are still not covered directly.
-4. Decide whether the next real-MPC branch should:
-   - extend MPC to offline chain-cache generation,
-   - or stop after hardening/benchmarking the online `prf_msg` kernel.
-5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+5. Decide whether the next real-MPC branch should:
+   - extend MPC to more offline chain-cache generation,
+   - or stop after hardening/benchmarking the hybrid `q=1` path.
+6. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
