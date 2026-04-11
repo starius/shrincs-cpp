@@ -493,9 +493,9 @@ namespace
         return out;
     }
 
-    LibOteSha256DigestShares share_digest(const SharedState& state)
+    MPC::LibOteSha256DigestShares share_digest(const SharedState& state)
     {
-        LibOteSha256DigestShares shares{};
+        MPC::LibOteSha256DigestShares shares{};
         for (std::size_t i = 0; i < 8; ++i)
         {
             std::uint32_t left_word = 0;

@@ -25,7 +25,10 @@ namespace
         auto left_block1 = MPC::assemble_stateful_chain_secret_block(left_secret, layout);
         auto right_block1 = MPC::assemble_stateful_chain_secret_block(right_secret, layout);
         job.block1_left = left_block1;
-        job.block1_right = right_block1;
+        std::copy(
+            right_block1.begin() + 32,
+            right_block1.begin() + 32 + N,
+            job.block1_right.begin() + 32);
         job.block0_public_words.fill(true);
         job.block1_public_words.fill(true);
         for (size_t i = 8; i < 12; ++i)

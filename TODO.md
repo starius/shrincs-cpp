@@ -611,6 +611,49 @@ Follow-up:
   materializes the raw 112-byte message explicitly so the compression-block
   versus message-bytes distinction stays obvious.
 
+### 29. Qualify MPC types explicitly inside libOTe helper internals
+
+Decision:
+
+- inside anonymous-namespace helper code under `src/libote_prf_msg_gmw.cpp`,
+  reference shared batch types like `LibOteSha256DigestShares` with the explicit
+  `MPC::` qualifier.
+
+Reason:
+
+- the 2026-04-11 libOTe build failure came from relying on an unqualified MPC
+  type name inside anonymous-namespace code that was not inside `namespace MPC`;
+- keeping those references explicit makes the optional libOTe path less brittle
+  as more helper code is split between anonymous and named namespaces.
+
+Follow-up:
+
+- if more batch/helper types are added around the libOTe backend, prefer either
+  explicit qualification or a small local `using` declaration at the point of
+  use rather than relying on namespace context implicitly.
+
+### 30. Keep public block bytes on only one side of mixed libOTe jobs
+
+Decision:
+
+- when constructing `LibOteSha256TwoBlockJob` values for mixed public/shared
+  SHA-256 blocks, store public bytes on only one side of the `(left, right)`
+  pair and reserve both sides only for genuinely shared words.
+
+Reason:
+
+- the 2026-04-11 stateful-leaf smoke failure came from placing identical public
+  `block1` bytes on both sides, which made `word_from_xored_bytes(...)`
+  reconstruct zero for those supposedly public words;
+- the backend already uses `block*_public_words` masks, so the byte layout has
+  to preserve the public value under XOR where that mask says "public".
+
+Follow-up:
+
+- if more code starts constructing these jobs, factor out a helper that applies
+  the mask consistently rather than open-coding the left/right byte split each
+  time.
+
 ## Next Implementation Steps
 
 1. Fix the current branch failures found by the 2026-04-11 remote rerun:
