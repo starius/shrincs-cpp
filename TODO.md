@@ -654,6 +654,29 @@ Follow-up:
   the mask consistently rather than open-coding the left/right byte split each
   time.
 
+### 31. Widen the hybrid offline backend behind an explicit remote config knob
+
+Decision:
+
+- make the next widening step a configurable stateful `q` range driven by
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE`, while keeping the default optional libOTe
+  path at `q=1`.
+
+Reason:
+
+- the current hybrid `q=1` path is now green, so the next useful increment is a
+  wider real offline range without forcing every default smoke/benchmark run to
+  pay for it;
+- using an explicit knob keeps the validated `q=1` baseline available as the
+  control case while making it easy to exercise `q=2+` remotely.
+
+Follow-up:
+
+- keep forwarding this knob through the remote simulator/benchmark scripts so
+  widened runs stay reproducible on `shrinks-dev`;
+- if a wider range becomes the normal path later, promote the knob into a more
+  visible CLI/config surface instead of leaving it as an env-only switch.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology now that the branch is green:
@@ -662,10 +685,15 @@ Follow-up:
      - `setup avg_total_ms=15517`,
      - `sign avg_total_ms=2194`,
      - standalone `leaf_batch total_ms=14940`;
+   - current widened-range numbers at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` are:
+     - `prf_msg avg_total_ms=277`,
+     - `setup avg_total_ms=30503`,
+     - `sign avg_total_ms=1603`;
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-2. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
+2. Widen the real offline backend beyond the currently validated `q<=2` range
+   if the leaf-batch timings are
    acceptable:
    - next small step: a configurable `q` range,
    - not the whole setup at once.

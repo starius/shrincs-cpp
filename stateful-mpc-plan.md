@@ -49,11 +49,13 @@ Important clarification:
   - a standalone malicious `SilentOtTriple` + `MR_KYBER` GMW implementation of
     the current stateful `prf_msg`,
   - a reusable libOTe two-block SHA-256 GMW batch primitive under that backend,
-  - a first real libOTe stateful-leaf cache generator for one stateful `q`,
+  - a real libOTe stateful-leaf cache generator for one configurable stateful
+    `q`,
   - an optional `SecureKernels` implementation backed by that real online
     kernel,
-  - a hybrid optional setup path that now replaces the `q=1` stateful cache
-    range with real GMW-generated shares before the first signature,
+  - a hybrid optional setup path that now replaces a configurable initial
+    stateful `q` range with real GMW-generated shares before the first
+    signature,
   - seam-level simulator fault tests for early `secure_prf_msg(...)` failure,
   - a separate libOTe-enabled simulator CLI target using that same backend
     seam,
@@ -64,7 +66,9 @@ So the project is past "just notes", but it is still **partial MPC**:
 
 - real online MPC exists for `prf_msg`;
 - setup and chain-cache generation are still mostly cleartext-backed, but the
-  optional libOTe path now has a first real offline stateful leaf for `q=1`;
+  optional libOTe path now has a configurable real offline stateful range with
+  the default still at `q=1` and remote validation completed at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - the default repo simulator path is still cleartext-backed.
 
 ## Progress Summary
@@ -92,9 +96,11 @@ The most important delivered items since the earlier plan draft are:
   explicit public-word masks;
 - an explicit fixed-layout helper for stateful chain-start and chain-step
   hashing;
-- a first libOTe stateful-leaf batch implementation for one `q`;
-- hybrid `q=1` injection of that real offline leaf under
-  `secure_wots_chain_batch(...)` in the optional libOTe backend;
+- a libOTe stateful-leaf batch implementation now wired through a configurable
+  initial stateful `q` range;
+- hybrid injection of that real offline range under
+  `secure_wots_chain_batch(...)` in the optional libOTe backend, with the
+  default still at `q=1` and remote validation completed at `q<=2`;
 - a standalone malicious `secure_prf_msg(...)` backend based on
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
 - that backend now exposed through the shared `SecureKernels` seam via an
@@ -157,6 +163,18 @@ Current timing snapshot from the green branch on 2026-04-11:
 - these timings are useful smoke data, but not yet stable enough to treat as
   final claims.
 
+Widened-range validation on 2026-04-11:
+
+- with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
+  `./tools/remote-mpc-simulator-libote-smoke.sh` still passed;
+- with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
+  `./tools/remote-mpc-simulator-libote-faults.sh` still passed unchanged;
+- `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2 ./tools/remote-mpc-libote-bench.sh 2`
+  produced:
+  - `prf_msg avg_total_ms=277`,
+  - `setup avg_total_ms=30503`,
+  - `sign avg_total_ms=1603`.
+
 ## AI Handoff
 
 This file is the handoff source of truth for the stateful-MPC branch.
@@ -172,9 +190,11 @@ Another AI continuing from here should assume:
   because `tools/remote-sync.sh` excludes `.git`;
 - the current hybrid `q=1` branch is green on its intended remote validation
   path;
+- the widened range path is also green at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - the remaining work is no longer basic correctness:
   - benchmark stabilization,
-  - widening the real offline backend beyond `q=1`,
+  - widening the real offline backend beyond the currently validated range,
   - and filling the remaining malformed/partial-log tampering gaps.
 
 Latest commits relevant to the current handoff:
@@ -204,9 +224,12 @@ What the new branch does:
 - adds fixed-layout helpers for the stateful chain-start and chain-step hashes;
 - implements a real libOTe stateful-leaf cache generator for one `q`;
 - injects that real leaf backend into the optional libOTe
-  `secure_wots_chain_batch(...)` path for `q=1`;
-- leaves `q >= 2` and the top stateless `PK.sl` setup path cleartext-backed for
-  now.
+  `secure_wots_chain_batch(...)` path for a configurable initial stateful
+  `q` range;
+- keeps the default optional libOTe path at `q=1`, while the widened remote
+  validation path is currently exercised at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
+- leaves the remaining higher `q` values and the top stateless `PK.sl` setup
+  path cleartext-backed for now.
 
 Immediate continuation protocol:
 
@@ -219,7 +242,7 @@ Immediate continuation protocol:
    - rerun `./tools/remote-mpc-libote-bench.sh` with larger sample counts,
    - split warm/cold measurements,
    - and capture network volume where practical.
-3. Only after that, widen the offline backend:
+3. Only after that, widen the offline backend further:
    - first to a configurable stateful `q` range,
    - not to the full `HSF + 1` range immediately.
 4. Keep the current fault runner green while widening:
@@ -230,8 +253,8 @@ Immediate continuation protocol:
 
 Acceptance criteria for the next branch:
 
-- the real offline backend widens beyond `q=1` without regressing the now-green
-  hybrid baseline;
+- the real offline backend widens beyond the currently validated `q<=2` range
+  without regressing the now-green hybrid baseline;
 - repeated remote timings are captured with enough samples to separate obvious
   warmup noise from real steady-state cost;
 - the fault runner still passes unchanged after the wider offline range lands.
@@ -276,7 +299,8 @@ The next concrete implementation steps are:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
-2. widen the real offline backend beyond `q=1` only if the per-leaf timings are
+2. widen the real offline backend beyond the currently validated `q<=2` range
+   only if the per-leaf timings are
    acceptable:
    - next small step: a configurable `q` range,
    - not the full setup immediately;
@@ -290,7 +314,7 @@ The next concrete implementation steps are:
 The immediate coding branch should be:
 
 1. keep the now-green hybrid `q=1` branch as the baseline;
-2. widen the real offline backend by a small configurable stateful `q` range;
+2. widen the real offline backend beyond the currently validated `q<=2` range;
 3. keep public endpoint opening preserved;
 4. keep the top stateless `PK.sl` path cleartext-backed temporarily;
 5. benchmark whether one full `SHRINCS_L` stateful setup remains practical as
@@ -300,6 +324,8 @@ Why this is the right next branch:
 
 - the architectural seam work is already in place;
 - the hybrid `q=1` milestone is now validated end to end;
+- the same path is also validated with a widened offline range at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - the remaining risk has shifted from basic correctness to:
   - performance stability,
   - range widening,
@@ -1195,12 +1221,15 @@ Current status:
   chain-step hashes, plus a direct reference test against the current
   cleartext WOTS chain cache;
 - `PARTIAL`: the optional libOTe path now has a real stateful-leaf backend for
-  `q=1`, plus a reusable two-block SHA-256 batch primitive for widening it;
-- `PARTIAL`: that `q=1` leaf is injected under the main
-  `secure_wots_chain_batch(...)` seam in the optional libOTe backend;
-- `PARTIAL`: a standalone libOTe stateful-leaf smoke tool and remote runner now
+  a configurable initial stateful `q` range, plus a reusable two-block SHA-256
+  batch primitive for widening it further;
+- `PARTIAL`: that configurable range is injected under the main
+  `secure_wots_chain_batch(...)` seam in the optional libOTe backend, with
+  remote validation currently completed at `q<=2`;
+- `DONE`: a standalone libOTe stateful-leaf smoke tool and remote runner now
   exist for validating the new per-leaf backend directly;
-- `PARTIAL`: the remaining `q >= 2` offline range is still cleartext-backed;
+- `PARTIAL`: the remaining higher `q` values beyond the currently validated
+  widened range are still cleartext-backed;
 - `OPEN`: full real secure offline chain-generation for the full stateful range
   is not implemented yet.
 
@@ -1234,13 +1263,19 @@ Current status:
   target the stateful batch without owning the top stateless layer yet;
 - `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
 - `PARTIAL`: this now goes through the right offline batch seam, and the
-  optional libOTe backend replaces the `q=1` stateful leaf with a real MPC
-  result before persistence;
-- `PARTIAL`: the first fresh-state setup is now intended to persist one real
-  offline leaf (`q=1`) plus cleartext-backed data for the rest of the setup;
+  optional libOTe backend replaces a configurable initial stateful `q` range
+  with real MPC results before persistence;
+- `PARTIAL`: fresh-state setup is now validated remotely with:
+  - one real offline leaf by default,
+  - and a widened real offline range at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
+  plus cleartext-backed data for the rest of the setup;
 - `PARTIAL`: the rest of the offline setup remains cleartext-backed, not real
   MPC;
-- `OPEN`: no serious setup benchmark against the 1-minute target yet.
+- `PARTIAL`: initial setup timing now exists on `shrinks-dev`:
+  - about `15517 ms` average at the default `q=1` path over three runs,
+  - about `30503 ms` average at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` over two
+    runs,
+  but the methodology is still exploratory.
 
 ### Phase 6: Implement End-to-End Stateful Signing `PARTIAL`
 
@@ -1270,13 +1305,13 @@ Current status:
   the cleartext backend;
 - `DONE`: a separate `mpc_simulator_libote` target now exposes the real backend
   through a normal `setup` / `inspect` / `sign` / `verify` CLI;
-- `PARTIAL`: with the new hybrid setup path, the first fresh-state signature
-  (`q=1`) is intended to exercise both:
+- `DONE`: with the new hybrid setup path, the first fresh-state signature
+  (`q=1`) is now remotely validated as exercising both:
   - the real offline stateful-leaf backend,
   - and the real online `prf_msg` backend
   through the same simulator seam;
-- `OPEN`: that hybrid `q=1` path still needs remote validation because
-  `shrinks-dev` timed out during this update;
+- `DONE`: that hybrid path remains remotely validated when the offline setup
+  range is widened to `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `PARTIAL`

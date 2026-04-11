@@ -7,6 +7,11 @@ REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
 STATE_DIR="${1:-/tmp/mpc-sim-libote-smoke}"
 SID="${2:-sid-smoke}"
 MESSAGE_HEX="${3:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}"
+REMOTE_RANGE_EXPORT=""
+
+if [[ -n "${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-}" ]]; then
+  printf -v REMOTE_RANGE_EXPORT "export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=%q" "${SHRINCS_LIBOTE_STATEFUL_Q_RANGE}"
+fi
 
 "${ROOT_DIR}/tools/remote-sync.sh"
 
@@ -17,6 +22,7 @@ fi
 ssh "${REMOTE}" "
   set -euo pipefail
   cd '${REMOTE_DIR}'
+  ${REMOTE_RANGE_EXPORT}
   rm -rf .build/mpc_simulator_libote
   cmake -S tools/mpc_simulator_libote -B .build/mpc_simulator_libote -GNinja \
     -DCMAKE_BUILD_TYPE=Release \
