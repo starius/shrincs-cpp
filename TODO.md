@@ -566,30 +566,36 @@ Follow-up:
 
 ## Next Implementation Steps
 
-1. Re-run remote validation once `shrinks-dev` is reachable again:
+1. Fix the current branch failures found by the 2026-04-11 remote rerun:
+   - the ASan failure in `MPCStatefulChainLayoutTest` at `tests/tests.cpp:608`,
+   - and the libOTe `LibOteSha256DigestShares` build break in
+     `src/libote_prf_msg_gmw.cpp`.
+2. Re-run remote validation on `shrinks-dev` after those fixes:
    - new chain-layout tests,
    - the new standalone libOTe stateful-leaf smoke,
-   - and the libOTe simulator smoke with the hybrid `q=1` setup path.
-2. Stabilize the remote benchmark methodology:
+   - the libOTe simulator smoke with the hybrid `q=1` setup path,
+   - and the libOTe simulator fault runner.
+3. Stabilize the remote benchmark methodology only after the branch is green:
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-3. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
+4. Widen the real offline backend beyond `q=1` if the leaf-batch timings are
    acceptable:
    - next small step: a configurable `q` range,
    - not the whole setup at once.
-4. Fill the remaining malicious-fault gaps:
+5. Fill the remaining malicious-fault gaps:
    - malformed or partial-log tampering cases that are still not covered directly.
-5. Decide whether the next real-MPC branch should:
+6. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-6. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+7. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
 
 - Remote host: `shrinks-dev`
 - Remote path currently used: `/root/shrincs-cpp`
+- Remote path is currently an `rsync` mirror, not a git checkout
 - Installed there so far:
   - `build-essential`
   - `cmake`
@@ -601,4 +607,4 @@ Follow-up:
   - `rsync`
   - pinned `liboqs` build under `/root/shrincs-cpp/.deps`
   - pinned `libOTe`/`cryptoTools`/`coproto`/`macoro` install under
-    `/root/shrincs-cpp/.deps/libote`
+    `/root/shrincs-cpp/.deps/libote-silent`
