@@ -281,6 +281,9 @@ Validated on `shrinks-dev`:
   through `mpc_simulator_libote`;
 - the final verify result is `valid=true`.
 
+This smoke also still passed after the setup refactor that moved setup onto the
+new offline batch-kernel seam.
+
 ### Remote libOTe fault runner passed
 
 Validated on `shrinks-dev`:
@@ -325,7 +328,8 @@ validated remotely and exercised through:
 
 What is still missing is:
 
-- extending real MPC beyond online `R` to the offline chain/cache path.
+- extending real MPC beyond online `R` to the offline chain/cache path behind
+  `secure_wots_chain_batch(...)`.
 
 ### 3. `libOTe` `MR_KYBER + KOS` is the correct first backend spike
 
@@ -374,11 +378,25 @@ The first result is useful but not final:
 So performance work has moved from "no tooling" to "initial measurements with
 methodology still needing cleanup."
 
+### 7. The offline gap is now isolated behind one setup seam
+
+The important structural change in the latest branch is:
+
+- setup is no longer modeled as "derive full clear artifacts, then split cache";
+- setup is now modeled as:
+  - secure WOTS batch generation,
+  - public assembly from opened endpoints.
+
+That does not solve offline MPC by itself, but it means the remaining problem
+is finally in the right place: one batch-oriented backend seam instead of being
+intertwined with public tree assembly.
+
 ## What Is Still Missing
 
 Not delivered yet:
 
-- a real secure offline chain-generation backend;
+- a real secure offline chain-generation backend behind
+  `secure_wots_chain_batch(...)`;
 - networked benchmark numbers for the real MPC kernels beyond the current
   single-machine remote timings;
 - malformed / partial-log tampering coverage beyond the current
@@ -391,12 +409,17 @@ The next implementation step should be:
 
 1. stabilize the new benchmark runner with larger samples, warm/cold separation,
    and network-volume reporting;
-2. fill the remaining malformed / partial-log tampering gaps;
-3. decide whether the next real-MPC branch should extend into offline
+2. start the first real offline backend work behind
+   `secure_wots_chain_batch(...)`, likely on the stateful-only portion first;
+3. fill the remaining malformed / partial-log tampering gaps;
+4. decide whether the next real-MPC branch should extend into offline
    chain-cache generation or pause for hardening/performance work first.
 
 ## Key Recent Commits
 
+- `63ad137` `Route setup through offline batch kernel`
+- `7571415` `Split setup assembly from WOTS derivation`
+- `5511676` `Record offline setup closure plan`
 - `d03c1a4` `Add remote libOTe benchmark runner`
 - `db42a0e` `Harden libOTe simulator fault coverage`
 - `2c87ad0` `Refresh MPC status after libOTe simulator CLI`
@@ -423,11 +446,13 @@ The current repository state is:
 - malicious/PQ OT substrate validated;
 - first real online secret kernel implemented and remotely validated;
 - end-to-end stateful-sign smoke completed with that real online backend;
+- setup refactored onto an offline batch-kernel seam plus public endpoint-based
+  assembly;
 - operator-facing replay/rollback/transcript-history/wrong-share fault coverage
   added for the libOTe CLI;
 - first remote benchmark runner added for the real backend path.
 
 The main blocker now is no longer the online kernel. The blocker is moving that
-backend further into the offline setup/cache path, while also making the new
-performance measurements and remaining tamper cases trustworthy enough to guide
-that next step.
+backend into the new offline setup seam, while also making the new performance
+measurements and remaining tamper cases trustworthy enough to guide that next
+step.

@@ -99,9 +99,13 @@ The next concrete implementation steps are:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
-2. fill the remaining malformed / partial-log tampering gaps around the
+2. start the first real offline backend work behind
+   `secure_wots_chain_batch(...)`, likely:
+   - stateful-only first,
+   - with public endpoint opening preserved;
+3. fill the remaining malformed / partial-log tampering gaps around the
    real backend path;
-3. decide whether the next real-MPC branch should stop after hardening the
+4. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
 
 ## Plan To Close The Offline Setup Gap
@@ -965,9 +969,16 @@ Decision gate:
 Current status:
 
 - `DONE`: cleartext stateful chain-cache generation exists;
+- `DONE`: a dedicated `secure_wots_chain_batch(...)` seam now exists in
+  `SecureKernels`;
 - `DONE`: persistent cache/share format exists for the simulator;
 - `DONE`: public reconstruction of WOTS leaves and UXMSS auth paths exists;
+- `DONE`: setup is now refactored into:
+  - secure WOTS batch generation,
+  - public assembly from opened endpoints;
 - `DONE`: cache-entry commitment verification exists for released chain values;
+- `PARTIAL`: the new seam is live in the simulator and the libOTe path, but the
+  offline backend implementation behind it is still cleartext-backed;
 - `OPEN`: no real secure offline chain-generation backend yet.
 
 ### Phase 5: Implement Dealerless Full Setup `PARTIAL`
@@ -994,8 +1005,11 @@ Current status:
 - `DONE`: dealerless commit/open and XOR combination are implemented in the simulator;
 - `DONE`: stateful cache generation, top stateless root generation, and final `PK.root`
   assembly are implemented in the simulator path;
+- `DONE`: full setup no longer depends on deriving clear public artifacts first
+  and only then splitting the stateful cache;
 - `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
-- `OPEN`: this is still cleartext-backed, not real MPC;
+- `PARTIAL`: this now goes through the right offline batch seam, but the
+  implementation behind that seam is still cleartext-backed, not real MPC;
 - `OPEN`: no serious setup benchmark against the 1-minute target yet.
 
 ### Phase 6: Implement End-to-End Stateful Signing `PARTIAL`
