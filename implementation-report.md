@@ -184,7 +184,26 @@ Meaning:
 - any future libOTe-enabled simulator/setup/signing binary can reuse the same
   `SecureKernels` interface already used by the cleartext path.
 
-### 11. Remote end-to-end stateful-sign smoke with the real online backend
+### 11. LibOTe-backed simulator CLI target
+
+Delivered:
+
+- `tools/mpc_simulator_libote`;
+- `tools/remote-mpc-simulator-libote.sh`;
+- the same user-facing commands as the cleartext simulator for:
+  - `setup`,
+  - `inspect`,
+  - `sign`,
+  - `verify`.
+
+Meaning:
+
+- the real backend now has an actual operator-facing CLI, not just backend
+  smoke scaffolding;
+- the default simulator stays dependency-light while the libOTe path remains
+  available as an opt-in build.
+
+### 12. Remote end-to-end stateful-sign smoke with the real online backend
 
 Delivered:
 
@@ -250,6 +269,18 @@ Validated on `shrinks-dev`:
   - transcript hash retained in both state logs because the fault is detected
     after transcript binding.
 
+### Remote libOTe simulator CLI smoke passed
+
+Validated on `shrinks-dev`:
+
+- one remote smoke now runs:
+  - `setup`,
+  - `inspect`,
+  - `sign`,
+  - `verify`
+  through `mpc_simulator_libote`;
+- the final verify result is `valid=true`.
+
 ## Main Conclusions
 
 ### 1. The project is past "notes only"
@@ -264,7 +295,6 @@ validated remotely and exercised through an end-to-end stateful-sign smoke.
 
 What is still missing is:
 
-- a libOTe-enabled simulator/setup CLI target in the main tooling path;
 - extending real MPC beyond online `R` to the offline chain/cache path.
 
 ### 3. `libOTe` `MR_KYBER + KOS` is the correct first backend spike
@@ -315,13 +345,14 @@ Not delivered yet:
 
 The next implementation step should be:
 
-1. add a libOTe-enabled simulator/setup CLI target that uses the real backend;
-2. add broader benchmarking and malicious-fault coverage for that real backend;
-3. decide whether the next real-MPC branch should extend into offline
+1. add broader benchmarking and malicious-fault coverage for that real backend;
+2. decide whether the next real-MPC branch should extend into offline
    chain-cache generation or pause for hardening/performance work first.
 
 ## Key Recent Commits
 
+- `d290dc1` `Add libOTe-backed simulator CLI target`
+- `08cdf88` `Log libOTe simulator CLI decisions`
 - `a1ce9bf` `Move libOTe prf backend behind secure_kernels`
 - `6a2a43b` `Log secure_kernels backend integration decisions`
 - `649af65` `Add libOTe prf_msg backend spike tooling`

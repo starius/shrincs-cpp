@@ -51,6 +51,9 @@ Important clarification:
   - an optional `SecureKernels` implementation backed by that real online
     kernel,
   - seam-level simulator fault tests for early `secure_prf_msg(...)` failure,
+  - a separate libOTe-enabled simulator CLI target using that same backend
+    seam,
+  - a one-shot remote smoke for the libOTe simulator CLI happy path,
   - and a remote end-to-end stateful-sign smoke using that real online backend.
 
 So the project is past "just notes", but it is still **partial MPC**:
@@ -84,21 +87,21 @@ The most important delivered items since the earlier plan draft are:
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
 - that backend now exposed through the shared `SecureKernels` seam via an
   optional factory;
+- a separate `mpc_simulator_libote` target plus remote smoke for
+  `setup -> inspect -> sign -> verify`;
 - a remote end-to-end stateful-sign smoke using that real online backend.
 
 ## Immediate Next Steps
 
 The next concrete implementation steps are:
 
-1. add a libOTe-enabled simulator/setup CLI target that can use the real
-   backend without relying on the standalone smoke tool;
-2. add dedicated benchmark runs for:
+1. add dedicated benchmark runs for:
    - standalone `prf_msg`,
    - end-to-end setup,
    - end-to-end one-signature stateful signing;
-3. add broader stale-session / replay / wrong-share fault tests around the real
+2. add broader stale-session / replay / wrong-share fault tests around the real
    backend path;
-4. decide whether the next real-MPC branch should stop after hardening the
+3. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
 
 ## Scope And Non-Goals
@@ -972,6 +975,8 @@ Current status:
 - `DONE`: the real online backend can now be injected through the same
   `simulate_local_setup(...)` / `simulate_local_stateful_sign(...)` seam used by
   the cleartext backend;
+- `DONE`: a separate `mpc_simulator_libote` target now exposes the real backend
+  through a normal `setup` / `inspect` / `sign` / `verify` CLI;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `PARTIAL`
@@ -999,6 +1004,8 @@ Current status:
 - `DONE`: remote wrong-share smoke now validates the late-failure case, where
   a burned session keeps its transcript hash because corruption is detected
   after transcript binding;
+- `DONE`: remote libOTe simulator smoke now validates the happy path
+  `setup -> inspect -> sign -> verify`;
 - `PARTIAL`: tampering tests exist for commitments, transcript binding, and
   early/late fault separation;
 - `OPEN`: broader stale-session, rollback/replay, and wrong-share fault coverage is incomplete.
@@ -1029,6 +1036,8 @@ Current status:
   backend on `shrinks-dev`:
   - about `400 ms` triple generation plus about `0-1 ms` circuit evaluation for
     one 32-byte stateful `prf_msg`;
+- `DONE`: the libOTe simulator CLI happy path is remotely reproducible through
+  one smoke script;
 - `OPEN`: there is still no serious setup benchmark against the one-minute
   target;
 - `OPEN`: there is still no multi-host/LAN benchmark or network-volume report.
@@ -1050,6 +1059,9 @@ Current status:
 - `DONE`: remote helper scripts for sync/test on `shrinks-dev`;
 - `DONE`: remote helper scripts for dependency bootstrap and OT smoke testing;
 - `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
+- `DONE`: `mpc_simulator_libote` provides libOTe-backed `setup`, `inspect`,
+  `sign`, and `verify` commands;
+- `DONE`: a one-shot remote smoke script exists for the libOTe simulator CLI;
 - `OPEN`: no CI job yet.
 
 ## Performance Targets
