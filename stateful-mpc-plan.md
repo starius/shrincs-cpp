@@ -67,8 +67,9 @@ So the project is past "just notes", but it is still **partial MPC**:
 - real online MPC exists for `prf_msg`;
 - setup and chain-cache generation are still mostly cleartext-backed, but the
   optional libOTe path now has a configurable real offline stateful range with
-  the default still at `q=1` and remote validation completed at
-  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
+  the default still at `q=1`, routine widened validation completed at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`, and exploratory smoke/benchmark
+  validation completed at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`;
 - the default repo simulator path is still cleartext-backed.
 
 ## Progress Summary
@@ -82,7 +83,7 @@ As of 2026-04-11, the implementation status is:
 - `PARTIAL`: Phase 4 offline chain-cache preparation;
 - `PARTIAL`: Phase 5 dealerless setup flow in cleartext-backed form;
 - `PARTIAL`: Phase 6 end-to-end stateful signing in simulator form;
-- `PARTIAL`: Phase 7 malicious-fault hardening;
+- `DONE`: Phase 7 malicious-fault hardening;
 - `PARTIAL`: Phase 8 performance work;
 - `PARTIAL`: Phase 9 developer tooling / nix support.
 
@@ -100,7 +101,8 @@ The most important delivered items since the earlier plan draft are:
   initial stateful `q` range;
 - hybrid injection of that real offline range under
   `secure_wots_chain_batch(...)` in the optional libOTe backend, with the
-  default still at `q=1` and remote validation completed at `q<=2`;
+  default still at `q=1`, routine widened validation completed at `q<=2`, and
+  exploratory smoke/benchmark validation completed at `q<=4`;
 - a standalone malicious `secure_prf_msg(...)` backend based on
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
 - that backend now exposed through the shared `SecureKernels` seam via an
@@ -150,18 +152,37 @@ Validation rerun on 2026-04-11 is now green:
 
 Current timing snapshot from the green branch on 2026-04-11:
 
-- standalone stateful-leaf smoke:
-  - `total_ms=14940`;
-- `remote-mpc-libote-bench.sh 3`:
-  - `prf_msg avg_total_ms=277`,
-  - `setup avg_total_ms=15517`,
-  - `sign avg_total_ms=2194`;
-- the sign path is still noisy across those three runs:
-  - `3722 ms`,
-  - `1488 ms`,
-  - `1374 ms`;
-- these timings are useful smoke data, but not yet stable enough to treat as
-  final claims.
+- default hybrid range (`q<=1`):
+  - `./tools/remote-mpc-libote-bench.sh 2` produced:
+    - `prf_msg`: cold `280 ms`, warm avg `293 ms`, total network about
+      `9.85 MB`;
+    - per-`q` stateful leaf batch: cold `14993 ms`, warm avg `15554 ms`,
+      total network about `57.60 MB`;
+    - simulator `setup`: cold `15224 ms`, warm avg `15407 ms`;
+    - simulator `sign`: cold `2710 ms`, warm avg `3512 ms`;
+- widened range (`q<=2`):
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2 ./tools/remote-mpc-libote-bench.sh 2`
+    produced:
+    - `prf_msg`: cold `281 ms`, warm avg `273 ms`, total network about
+      `9.85 MB`;
+    - per-`q` stateful leaf batch: cold `14916 ms`, warm avg `15013 ms`,
+      total network about `57.60 MB`;
+    - simulator `setup`: cold `30962 ms`, warm avg `31610 ms`, with derived
+      offline leaf traffic about `115.20 MB`;
+    - simulator `sign`: cold `6459 ms`, warm avg `993 ms`;
+- exploratory wider range (`q<=4`):
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/remote-mpc-simulator-libote-smoke.sh`
+    still passed;
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/remote-mpc-libote-bench.sh 1`
+    produced:
+    - `prf_msg`: cold `281 ms`, warm `284 ms`, total network about `9.85 MB`;
+    - per-`q` stateful leaf batch: cold `15613 ms`, warm `15703 ms`, total
+      network about `57.60 MB`;
+    - simulator `setup`: cold `60990 ms`, warm `60760 ms`, with derived
+      offline leaf traffic about `230.40 MB`;
+    - simulator `sign`: cold `2988 ms`, warm `451 ms`;
+- `q<=4` is therefore valid on the current branch, but it sits essentially on
+  the one-minute setup boundary on `shrinks-dev`.
 
 Widened-range validation on 2026-04-11:
 
@@ -169,11 +190,12 @@ Widened-range validation on 2026-04-11:
   `./tools/remote-mpc-simulator-libote-smoke.sh` still passed;
 - with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
   `./tools/remote-mpc-simulator-libote-faults.sh` still passed unchanged;
-- `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2 ./tools/remote-mpc-libote-bench.sh 2`
-  produced:
-  - `prf_msg avg_total_ms=277`,
-  - `setup avg_total_ms=30503`,
-  - `sign avg_total_ms=1603`.
+- with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`,
+  `./tools/remote-mpc-simulator-libote-smoke.sh` also passed;
+- the current takeaway is:
+  - `q<=2` remains the comfortable widened validation band;
+  - `q<=4` is now a validated stress point, but not yet a comfortable routine
+    target because setup is effectively at the one-minute boundary.
 
 ## AI Handoff
 
@@ -190,20 +212,22 @@ Another AI continuing from here should assume:
   because `tools/remote-sync.sh` excludes `.git`;
 - the current hybrid `q=1` branch is green on its intended remote validation
   path;
-- the widened range path is also green at
-  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
+- the widened range path is green at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`, and
+  the `q<=4` smoke/benchmark path is also green but sits near the current setup
+  target boundary;
 - the remaining work is no longer basic correctness:
-  - benchmark stabilization,
-  - widening the real offline backend beyond the currently validated range,
-  - and filling the remaining malformed/partial-log tampering gaps.
+  - decide whether to keep pushing the real offline range wider,
+  - decide whether the next branch should extend MPC deeper into offline setup
+    or stop after hardening/benchmarking the hybrid path,
+  - and trim the remote bootstrap/build surface.
 
 Latest commits relevant to the current handoff:
 
-- `65938c5` `Fix libOTe leaf batch wiring`
-- `5824756` `Fix chain layout test coverage`
-- `72cbe95` `Add libOTe stateful leaf batch spike`
-- `3b49273` `Log hybrid q1 offline backend decision`
-- `b69c954` `Refresh plan after q1 offline backend work`
+- `bbf202c` `Stabilize remote libOTe benchmark reporting`
+- `ae3ef22` `Close malformed log hardening gaps`
+- `5a621f7` `Harden malformed state log faults`
+- `127c8ba` `Widen hybrid offline q range`
+- `7d46a69` `Record green remote MPC baseline`
 
 Primary files for the current branch:
 
@@ -227,7 +251,9 @@ What the new branch does:
   `secure_wots_chain_batch(...)` path for a configurable initial stateful
   `q` range;
 - keeps the default optional libOTe path at `q=1`, while the widened remote
-  validation path is currently exercised at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
+  validation path is routinely exercised at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` and exploratorily exercised at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`;
 - leaves the remaining higher `q` values and the top stateless `PK.sl` setup
   path cleartext-backed for now.
 
@@ -238,14 +264,14 @@ Immediate continuation protocol:
    - `./tools/remote-stateful-leaf-gmw-smoke.sh`
    - `./tools/remote-mpc-simulator-libote-smoke.sh`
    - `./tools/remote-mpc-simulator-libote-faults.sh`
-2. Stabilize the benchmark methodology next:
-   - rerun `./tools/remote-mpc-libote-bench.sh` with larger sample counts,
-   - split warm/cold measurements,
-   - and capture network volume where practical.
-3. Only after that, widen the offline backend further:
-   - first to a configurable stateful `q` range,
-   - not to the full `HSF + 1` range immediately.
-4. Keep the current fault runner green while widening:
+2. Use the current validation boundary correctly:
+   - treat `q<=2` as the comfortable widened path,
+   - treat `q<=4` as a validated stress point that is already near the
+     one-minute setup boundary on `shrinks-dev`.
+3. Decide the next real-MPC branch:
+   - extend MPC deeper into offline chain-cache generation,
+   - or stop after hardening/benchmarking the hybrid path and clean up tooling.
+4. If widening resumes later, keep the current fault runner green:
    - duplicate-`sid`,
    - rollback mismatch,
    - transcript-history mismatch,
@@ -253,11 +279,14 @@ Immediate continuation protocol:
 
 Acceptance criteria for the next branch:
 
-- the real offline backend widens beyond the currently validated `q<=2` range
-  without regressing the now-green hybrid baseline;
-- repeated remote timings are captured with enough samples to separate obvious
-  warmup noise from real steady-state cost;
-- the fault runner still passes unchanged after the wider offline range lands.
+- either:
+  - the branch explicitly decides to stop at the current hybrid path after the
+    new hardening/benchmarking work,
+  - or a new backend/performance change makes wider-than-`q<=2` validation
+    comfortable again;
+- the now-green hybrid baseline stays green;
+- wider-than-`q<=2` validation does not silently become the routine target
+  again unless setup moves back away from the one-minute boundary.
 
 ## Current Conclusions
 
@@ -1312,6 +1341,9 @@ Current status:
   through the same simulator seam;
 - `DONE`: that hybrid path remains remotely validated when the offline setup
   range is widened to `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
+- `DONE`: the same hybrid path now also has exploratory smoke/benchmark
+  validation at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`, even though that wider
+  setup range already sits near the current one-minute setup boundary;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `DONE`
@@ -1425,7 +1457,8 @@ Current status:
       offline leaf traffic about `115.20 MB`;
     - simulator `sign`: cold `6459 ms`, warm avg `993 ms`;
 - `PARTIAL`: the validated `q<=1` and `q<=2` setup runs currently stay below
-  the one-minute target on `shrinks-dev`, but the sign numbers are still noisy;
+  the one-minute target on `shrinks-dev`, but exploratory `q<=4` setup lands at
+  about `60760 ms` warm there and the sign numbers are still noisy;
 - `OPEN`: there is still no multi-host/LAN benchmark or per-party memory
   report.
 

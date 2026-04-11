@@ -737,17 +737,34 @@ Follow-up:
 - add per-party memory reporting and multi-host/LAN measurements before making
   any serious performance claim beyond the current single-machine loopback runs.
 
+### 35. Treat `q<=4` as the current widening boundary
+
+Decision:
+
+- validate `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4` through the remote smoke path and
+  a one-warm-sample benchmark, but do not promote it to the comfortable routine
+  widened-validation band yet.
+
+Reason:
+
+- `q<=4` still works end-to-end on `shrinks-dev`;
+- but warm setup is about `60760 ms` there, with derived offline leaf traffic
+  about `230397056` bytes, which puts it effectively on the current one-minute
+  boundary.
+
+Follow-up:
+
+- keep `q<=2` as the routine widened validation path unless a later backend or
+  batching change moves `q<=4` comfortably back under the target;
+- if widening resumes, validate from `q<=4` outward instead of pretending the
+  branch still has no data above `q<=2`.
+
 ## Next Implementation Steps
 
-1. Widen the real offline backend beyond the currently validated `q<=2` range
-   if the leaf-batch timings are
-   acceptable:
-   - next small validation target: `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`,
-   - not the whole setup at once.
-2. Decide whether the next real-MPC branch should:
+1. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-3. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+2. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
