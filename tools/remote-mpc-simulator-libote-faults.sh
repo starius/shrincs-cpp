@@ -1,0 +1,73 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+REMOTE="${SHRINCS_REMOTE:-shrinks-dev}"
+REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
+STATE_BASE="${1:-/tmp/mpc-sim-libote-faults}"
+MESSAGE_HEX="${2:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f}"
+
+"${ROOT_DIR}/tools/remote-sync.sh"
+
+if ! ssh "${REMOTE}" "[ -f '${REMOTE_DIR}/.deps/libote-silent/lib/liblibOTe.a' ]"; then
+  "${ROOT_DIR}/tools/remote-bootstrap-libote-silent.sh"
+fi
+
+ssh "${REMOTE}" "
+  set -euo pipefail
+  cd '${REMOTE_DIR}'
+  rm -rf .build/mpc_simulator_libote
+  cmake -S tools/mpc_simulator_libote -B .build/mpc_simulator_libote -GNinja \
+    -DCMAKE_BUILD_TYPE=Release \
+    -DCMAKE_PREFIX_PATH='${REMOTE_DIR}/.deps/libote-silent'
+  cmake --build .build/mpc_simulator_libote
+
+  BIN='./.build/mpc_simulator_libote/mpc_simulator_libote'
+
+  echo '== duplicate-sid =='
+  DUP_DIR='${STATE_BASE}-duplicate'
+  rm -rf \"\${DUP_DIR}\"
+  \"\${BIN}\" setup \"\${DUP_DIR}\"
+  \"\${BIN}\" sign \"\${DUP_DIR}\" 'sid-duplicate' '${MESSAGE_HEX}'
+  if \"\${BIN}\" sign \"\${DUP_DIR}\" 'sid-duplicate' '${MESSAGE_HEX}' >/tmp/mpc-libote-dup.out 2>/tmp/mpc-libote-dup.err; then
+    echo 'duplicate sid replay unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-dup.err
+  grep -q 'Session id already exists' /tmp/mpc-libote-dup.err
+  DUP_INSPECT=\$("\${BIN}" inspect \"\${DUP_DIR}\")
+  printf '%s\n' \"\${DUP_INSPECT}\"
+  printf '%s\n' \"\${DUP_INSPECT}\" | grep -q '^next_q_party0=2$'
+  printf '%s\n' \"\${DUP_INSPECT}\" | grep -q '^next_q_party1=2$'
+  printf '%s\n' \"\${DUP_INSPECT}\" | grep -q '^sessions_party0=1$'
+  printf '%s\n' \"\${DUP_INSPECT}\" | grep -q '^sessions_party1=1$'
+
+  echo '== rollback-mismatch =='
+  ROLLBACK_DIR='${STATE_BASE}-rollback'
+  rm -rf \"\${ROLLBACK_DIR}\"
+  \"\${BIN}\" setup \"\${ROLLBACK_DIR}\"
+  cp \"\${ROLLBACK_DIR}/party0.log\" \"\${ROLLBACK_DIR}/party0.log.setup\"
+  \"\${BIN}\" sign \"\${ROLLBACK_DIR}\" 'sid-good' '${MESSAGE_HEX}'
+  cp \"\${ROLLBACK_DIR}/party0.log.setup\" \"\${ROLLBACK_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${ROLLBACK_DIR}\" 'sid-after-rollback' '${MESSAGE_HEX}' >/tmp/mpc-libote-rollback.out 2>/tmp/mpc-libote-rollback.err; then
+    echo 'rollback mismatch unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-rollback.err
+  grep -q 'Party state logs disagree on q' /tmp/mpc-libote-rollback.err
+  ROLLBACK_INSPECT=\$("\${BIN}" inspect \"\${ROLLBACK_DIR}\")
+  printf '%s\n' \"\${ROLLBACK_INSPECT}\"
+  printf '%s\n' \"\${ROLLBACK_INSPECT}\" | grep -q '^next_q_party0=1$'
+  printf '%s\n' \"\${ROLLBACK_INSPECT}\" | grep -q '^next_q_party1=2$'
+
+  echo '== wrong-share-burn =='
+  BURN_DIR='${STATE_BASE}-wrong-share'
+  rm -rf \"\${BURN_DIR}\"
+  \"\${BIN}\" setup \"\${BURN_DIR}\"
+  BURN_OUT=\$("\${BIN}" wrong-share-burn \"\${BURN_DIR}\" 'sid-burn' '${MESSAGE_HEX}')
+  printf '%s\n' \"\${BURN_OUT}\"
+  printf '%s\n' \"\${BURN_OUT}\" | grep -q '^party0_status=burned$'
+  printf '%s\n' \"\${BURN_OUT}\" | grep -q '^party1_status=burned$'
+  printf '%s\n' \"\${BURN_OUT}\" | grep -q '^party0_next_q=2$'
+  printf '%s\n' \"\${BURN_OUT}\" | grep -q '^party1_next_q=2$'
+"

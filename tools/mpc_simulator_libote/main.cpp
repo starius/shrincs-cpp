@@ -1,12 +1,18 @@
+#include <array>
+#include <cstring>
 #include <filesystem>
 #include <iostream>
+#include <optional>
 #include <memory>
 #include <stdexcept>
 #include <vector>
 
 #include "mpc/libote_prf_msg_gmw.h"
 #include "mpc/persistence.h"
+#include "mpc/protocol.h"
 #include "mpc/secure_kernels.h"
+#include "mpc/state_store.h"
+#include "shrincs.h"
 
 namespace
 {
@@ -17,6 +23,7 @@ namespace
         std::cerr << "  mpc_simulator_libote inspect <directory>\n";
         std::cerr << "  mpc_simulator_libote sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote verify <directory> <message-hex> <signature-hex>\n";
+        std::cerr << "  mpc_simulator_libote wrong-share-burn <directory> <sid> <message-hex>\n";
     }
 
     std::unique_ptr<MPC::SecureKernels> require_libote_backend()
@@ -36,6 +43,82 @@ namespace
         std::filesystem::remove(directory / "public.bin");
         std::filesystem::remove(directory / "party0.log");
         std::filesystem::remove(directory / "party1.log");
+    }
+
+    std::array<unsigned char, R_LEN> prf_msg_reference(
+        const std::array<unsigned char, N>& sk_prf,
+        const std::array<unsigned char, N>& pk_seed,
+        const std::vector<unsigned char>& message)
+    {
+        std::array<unsigned char, N> opt_rand{};
+        std::memcpy(opt_rand.data(), pk_seed.data(), N);
+
+        std::array<unsigned char, R_LEN> out{};
+        prf_msg(
+            sk_prf.data(),
+            pk_seed.data(),
+            opt_rand.data(),
+            message.data(),
+            message.size(),
+            false,
+            0,
+            R_LEN,
+            out.data());
+        return out;
+    }
+
+    std::size_t compute_bad_offset(
+        const MPC::LocalSimulatorSetup& setup,
+        uint32_t q,
+        const std::vector<unsigned char>& message)
+    {
+        auto combined = MPC::combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
+        std::array<unsigned char, N> pk_seed{};
+        std::memcpy(pk_seed.data(), setup.public_artifacts.pk.seed.data(), N);
+        const auto r = prf_msg_reference(combined.sk_prf, pk_seed, message);
+
+        std::array<unsigned char, 32> adrs{};
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, setup.public_artifacts.pk.seed.data(), N);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+        setLayerAddress(adrs.data(), 0);
+        setTreeAddress(adrs.data(), 0, 0);
+
+        unsigned char digest[N];
+        unsigned char msg_digits[L];
+        uint32_t ctr = 0;
+        WOTS_C::wots_prepare_signature_inputs(
+            message.data(),
+            message.size(),
+            r.data(),
+            setup.public_artifacts.pk.seed.data(),
+            setup.public_artifacts.pk.root.data(),
+            adrs.data(),
+            q,
+            true,
+            false,
+            digest,
+            &ctr,
+            msg_digits);
+
+        return MPC::stateful_chain_cache_offset(q, 0, msg_digits[0]);
+    }
+
+    std::optional<MPC::SessionRecord> find_session_by_sid(
+        const MPC::StatefulSigningStore& store,
+        const std::string& sid)
+    {
+        for (const auto& session : store.sessions())
+        {
+            if (session.sid == sid)
+            {
+                return session;
+            }
+        }
+
+        return std::nullopt;
     }
 }
 
@@ -130,6 +213,78 @@ int main(int argc, char** argv)
             std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "valid=" << (is_valid ? "true" : "false") << "\n";
             return is_valid ? 0 : 2;
+        }
+
+        if (command == "wrong-share-burn")
+        {
+            if (argc != 5)
+            {
+                print_usage();
+                return 1;
+            }
+
+            auto kernels = require_libote_backend();
+            const std::string sid = argv[3];
+            auto message = MPC::hex_to_bytes(argv[4]);
+            if (message.size() != 32)
+            {
+                throw std::runtime_error("wrong-share-burn expects a 32-byte message hex string");
+            }
+
+            auto setup = MPC::load_local_simulator_setup(directory.string());
+            MPC::StatefulSigningStore pre_store0((directory / "party0.log").string());
+            const auto q = pre_store0.next_q();
+            const auto bad_offset = compute_bad_offset(setup, q, message);
+            setup.party0.stateful_chain_cache_share[bad_offset] ^= 0x01;
+
+            bool saw_failure = false;
+            try
+            {
+                (void)MPC::simulate_local_stateful_sign(setup, message, sid, *kernels);
+            }
+            catch (const std::exception& ex)
+            {
+                saw_failure = true;
+                std::cout << "expected_failure=" << ex.what() << "\n";
+            }
+
+            if (!saw_failure)
+            {
+                throw std::runtime_error("wrong-share-burn unexpectedly produced a signature");
+            }
+
+            MPC::StatefulSigningStore store0((directory / "party0.log").string());
+            MPC::StatefulSigningStore store1((directory / "party1.log").string());
+
+            auto session0 = find_session_by_sid(store0, sid);
+            auto session1 = find_session_by_sid(store1, sid);
+            if (!session0.has_value() || !session1.has_value())
+            {
+                throw std::runtime_error("wrong-share-burn expected the burned session in each state log");
+            }
+            if (session0->status != MPC::SessionStatus::BURNED ||
+                session1->status != MPC::SessionStatus::BURNED)
+            {
+                throw std::runtime_error("wrong-share-burn expected both sessions to be burned");
+            }
+            if (!session0->transcript_hash.has_value() || !session1->transcript_hash.has_value())
+            {
+                throw std::runtime_error("wrong-share-burn expected transcript hashes to remain bound after late failure");
+            }
+            if (*session0->transcript_hash != *session1->transcript_hash)
+            {
+                throw std::runtime_error("wrong-share-burn expected matching transcript hashes across parties");
+            }
+
+            std::cout << "backend=SilentOtTriple_GMW\n";
+            std::cout << "sid=" << sid << "\n";
+            std::cout << "mode=wrong_share_burn\n";
+            std::cout << "party0_status=burned\n";
+            std::cout << "party1_status=burned\n";
+            std::cout << "transcript_hash=" << *session0->transcript_hash << "\n";
+            std::cout << "party0_next_q=" << store0.next_q() << "\n";
+            std::cout << "party1_next_q=" << store1.next_q() << "\n";
+            return 0;
         }
 
         print_usage();

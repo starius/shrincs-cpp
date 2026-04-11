@@ -1,6 +1,8 @@
 #include <gtest/gtest.h>
 #include <chrono>
 #include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <unistd.h>
 #include "shrincs.h"
 #include "mpc/persistence.h"
@@ -30,6 +32,30 @@ namespace {
                 throw std::runtime_error("injected secure_prf_msg failure");
             }
     };
+
+    std::string read_text_file(const std::string& path) {
+        std::ifstream in(path);
+        if (!in.is_open()) {
+            throw std::runtime_error("failed to open test file for reading");
+        }
+
+        return std::string(
+            std::istreambuf_iterator<char>(in),
+            std::istreambuf_iterator<char>());
+    }
+
+    void write_text_file(const std::string& path, const std::string& contents) {
+        std::ofstream out(path, std::ios::trunc);
+        if (!out.is_open()) {
+            throw std::runtime_error("failed to open test file for writing");
+        }
+
+        out << contents;
+        out.flush();
+        if (!out.good()) {
+            throw std::runtime_error("failed to flush test file");
+        }
+    }
 }
 
 TEST(WOTSTest, SignVerify) {
@@ -745,6 +771,74 @@ TEST(MPCSimulatorTest, SecurePrfFailureBurnsQAndNextSignAdvances) {
     ASSERT_TRUE(final1.sessions()[1].transcript_hash.has_value());
     EXPECT_EQ(*final0.sessions()[1].transcript_hash, recovered.transcript_hash);
     EXPECT_EQ(*final1.sessions()[1].transcript_hash, recovered.transcript_hash);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, DuplicateSidReplayIsRejectedWithoutConsumingQ) {
+    auto party0_log = unique_state_log_path("mpc-sim-dup-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-dup-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x4C);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-dup");
+    EXPECT_EQ(first.q, 1u);
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-dup");
+        FAIL() << "duplicate sid replay should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Session id already exists"), std::string::npos);
+    }
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    ASSERT_EQ(store0.sessions().size(), 1u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    EXPECT_EQ(store0.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    EXPECT_EQ(store0.next_q(), 2u);
+    EXPECT_EQ(store1.next_q(), 2u);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, LogRollbackMismatchStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-rollback-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-rollback-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    const bool initial_party0_exists = std::filesystem::exists(party0_log);
+    const auto initial_party0_log = initial_party0_exists ? read_text_file(party0_log) : std::string();
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x2D);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-good");
+    EXPECT_EQ(first.q, 1u);
+
+    if (initial_party0_exists) {
+        write_text_file(party0_log, initial_party0_log);
+    } else {
+        std::filesystem::remove(party0_log);
+    }
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-after-rollback");
+        FAIL() << "mismatched q logs should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Party state logs disagree on q"), std::string::npos);
+    }
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store0.next_q(), 1u);
+    EXPECT_EQ(store1.next_q(), 2u);
+    EXPECT_TRUE(store0.sessions().empty());
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    EXPECT_EQ(store1.sessions()[0].sid, "sid-good");
+    EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::CONSUMED);
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);
