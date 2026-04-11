@@ -513,7 +513,8 @@ TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
     std::vector<unsigned char> share1;
     MPC::CleartextSimulatorKernels kernels;
     auto public_material = kernels.secure_wots_chain_batch(lhs, rhs, share0, share1);
-    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, combined.pk_seed.data());
+    auto top_stateless_leaves = MPC::derive_top_stateless_leaves(combined.sk_seed.data(), combined.pk_seed.data());
+    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
     auto direct = MPC::derive_stateful_setup_artifacts(combined.sk_seed.data(), combined.pk_seed.data());
 
     ASSERT_EQ(share0.size(), direct.stateful_chain_cache.size());
@@ -699,7 +700,8 @@ TEST(MPCSetupTest, PublicAssemblyMatchesDirectDerivation) {
         sk.seed.data(),
         pk.seed.data(),
         &stateful_chain_cache);
-    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, pk.seed.data());
+    auto top_stateless_leaves = MPC::derive_top_stateless_leaves(sk.seed.data(), pk.seed.data());
+    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, pk.seed.data());
     auto direct = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
 
     EXPECT_EQ(stateful_chain_cache, direct.stateful_chain_cache);

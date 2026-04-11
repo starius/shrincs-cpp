@@ -106,7 +106,8 @@ namespace MPC
             setup.party1.seed_shares,
             setup.party0.stateful_chain_cache_share,
             setup.party1.stateful_chain_cache_share);
-        setup.public_artifacts = assemble_stateful_setup_artifacts(public_material, combined.pk_seed.data());
+        auto top_stateless_leaves = derive_top_stateless_leaves(combined.sk_seed.data(), combined.pk_seed.data());
+        setup.public_artifacts = assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
         setup.key_id = public_key_id_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.root.data());
 
         return setup;

@@ -27,7 +27,6 @@ namespace MPC
     {
         std::vector<unsigned char> stateful_chain_commitments;
         std::vector<unsigned char> stateful_endpoints;
-        std::vector<unsigned char> top_stateless_endpoints;
 
         StatefulSetupPublicMaterial();
     };
@@ -35,7 +34,6 @@ namespace MPC
     size_t stateful_chain_cache_offset(uint32_t q, uint32_t chain, uint32_t step);
     size_t stateful_chain_commitment_offset(uint32_t q, uint32_t chain, uint32_t step);
     size_t stateful_endpoint_offset(uint32_t q, uint32_t chain);
-    size_t top_stateless_endpoint_offset(uint32_t idx, uint32_t chain);
     size_t stateful_auth_cache_offset(uint32_t q);
     uint32_t stateful_auth_length(uint32_t q);
     void copy_stateful_signature_chain_values(const std::vector<unsigned char>& cache, uint32_t q, const unsigned char* msg_digits, unsigned char* out);
@@ -44,8 +42,12 @@ namespace MPC
         const unsigned char* sk_seed,
         const unsigned char* pk_seed,
         std::vector<unsigned char>* stateful_chain_cache_out = nullptr);
+    std::vector<unsigned char> derive_top_stateless_leaves(
+        const unsigned char* sk_seed,
+        const unsigned char* pk_seed);
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
+        const std::vector<unsigned char>& top_stateless_leaves,
         const unsigned char* pk_seed);
     StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed);
 }
