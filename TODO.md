@@ -564,6 +564,53 @@ Follow-up:
   - more `q` values under the same seam,
   - or a change in share-authentication / commitment handling.
 
+### 27. Keep single-leaf cache tests separate from full-setup cache offsets
+
+Decision:
+
+- when a test or tool compares against the output of
+  `WOTS_C::wots_chain_cache(...)` for one specific `q`, index that buffer with a
+  leaf-local `(chain, step)` offset, not with
+  `stateful_chain_cache_offset(q, chain, step)`.
+
+Reason:
+
+- `WOTS_C::wots_chain_cache(...)` returns one leaf's `L * W * N` cache, while
+  `stateful_chain_cache_offset(...)` addresses the full persisted
+  `(HSF + 1) * L * W * N` setup layout;
+- mixing those two layouts caused the 2026-04-11 ASan failure in
+  `MPCStatefulChainLayoutTest`.
+
+Follow-up:
+
+- if more tests or tools need this comparison shape, add an explicit helper for
+  leaf-local cache offsets so the distinction stays obvious in code.
+
+### 28. Distinguish raw SHA-256 messages from pre-padded fixed-block helpers
+
+Decision:
+
+- when validating the new stateful chain-layout helpers against the cleartext
+  `WOTS_C::wots_chain_cache(...)` path, hash only the raw
+  `block0 || adrs || secret` message bytes;
+- do not feed the helper's pre-padded second block through
+  `SHA256_Update(...); SHA256_Final(...)` as if it were an unpadded message.
+
+Reason:
+
+- `StatefulChainHashLayout` is shaped for the fixed two-block SHA-256 backend,
+  so `block1_template` already contains the SHA-256 padding and bitlength for a
+  112-byte message;
+- after the 2026-04-11 ASan fix exposed the semantic mismatch, the remaining
+  failure turned out to be double-padding in the test rather than a bad address
+  layout.
+
+Follow-up:
+
+- if more cleartext tests need to compare these layouts, add a small helper that
+  materializes the raw 112-byte message explicitly so the compression-block
+  versus message-bytes distinction stays obvious.
+
 ## Next Implementation Steps
 
 1. Fix the current branch failures found by the 2026-04-11 remote rerun:
