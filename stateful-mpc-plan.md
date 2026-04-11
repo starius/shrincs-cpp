@@ -48,8 +48,12 @@ Important clarification:
     kernel,
   - a standalone malicious `SilentOtTriple` + `MR_KYBER` GMW implementation of
     the current stateful `prf_msg`,
+  - a reusable libOTe two-block SHA-256 GMW batch primitive under that backend,
+  - a first real libOTe stateful-leaf cache generator for one stateful `q`,
   - an optional `SecureKernels` implementation backed by that real online
     kernel,
+  - a hybrid optional setup path that now replaces the `q=1` stateful cache
+    range with real GMW-generated shares before the first signature,
   - seam-level simulator fault tests for early `secure_prf_msg(...)` failure,
   - a separate libOTe-enabled simulator CLI target using that same backend
     seam,
@@ -59,12 +63,13 @@ Important clarification:
 So the project is past "just notes", but it is still **partial MPC**:
 
 - real online MPC exists for `prf_msg`;
-- setup, chain-cache generation, and the default repo simulator path are still
-  mostly cleartext-backed.
+- setup and chain-cache generation are still mostly cleartext-backed, but the
+  optional libOTe path now has a first real offline stateful leaf for `q=1`;
+- the default repo simulator path is still cleartext-backed.
 
 ## Progress Summary
 
-As of 2026-04-10, the implementation status is:
+As of 2026-04-11, the implementation status is:
 
 - `DONE`: Phase 1 refactors;
 - `DONE`: Phase 2 local 2-party simulator;
@@ -83,6 +88,13 @@ The most important delivered items since the earlier plan draft are:
 - pinned local dependency source management and remote bootstrap scripts;
 - explicit decomposition of the current stateful `prf_msg` call into a fixed
   two-block SHA-256 kernel;
+- a reusable libOTe batch helper for fixed two-block SHA-256 evaluation with
+  explicit public-word masks;
+- an explicit fixed-layout helper for stateful chain-start and chain-step
+  hashing;
+- a first libOTe stateful-leaf batch implementation for one `q`;
+- hybrid `q=1` injection of that real offline leaf under
+  `secure_wots_chain_batch(...)` in the optional libOTe backend;
 - a standalone malicious `secure_prf_msg(...)` backend based on
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
 - that backend now exposed through the shared `SecureKernels` seam via an
@@ -110,6 +122,15 @@ Recent validation completed on `shrinks-dev`:
 - remote test slices covering kernel/setup/simulator/persistence are passing
   after the setup seam refactor.
 
+Validation currently pending:
+
+- the new chain-layout tests;
+- the new standalone libOTe stateful-leaf smoke;
+- and the hybrid `q=1` setup/sign path through the libOTe simulator backend.
+
+During this update, remote validation was blocked because `ssh shrinks-dev`
+timed out.
+
 ## Current Conclusions
 
 The main current conclusions are:
@@ -121,9 +142,9 @@ The main current conclusions are:
 3. setup is finally shaped correctly:
    - secure WOTS batch generation,
    - public assembly from opened endpoints;
-4. the next implementation branch should target the first real offline backend,
-   likely stateful-only first, before trying to push the top stateless layer
-   into MPC too early;
+4. the first real offline branch should stay hybrid for now:
+   - prove one real stateful leaf under the main seam,
+   - then widen the `q` range only after measuring it;
 5. performance instrumentation exists, but the sign timings are still too noisy
    to treat as stable claims.
 
@@ -145,14 +166,18 @@ The next concrete implementation steps are:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
-2. start the first real offline backend work behind
-   `secure_wots_chain_batch(...)`, likely:
-   - stateful-only first,
-   - with public endpoint opening preserved;
-3. fill the remaining malformed / partial-log tampering gaps around the
+2. re-run remote validation once `shrinks-dev` is reachable again:
+   - new chain-layout tests,
+   - standalone libOTe stateful-leaf smoke,
+   - and the hybrid `q=1` simulator path;
+3. widen the real offline backend beyond `q=1` only if the per-leaf timings are
+   acceptable:
+   - next small step: a configurable `q` range,
+   - not the full setup immediately;
+4. fill the remaining malformed / partial-log tampering gaps around the
    real backend path;
-4. decide whether the next real-MPC branch should stop after hardening the
-   online kernel or continue into offline chain-cache generation.
+5. decide whether the next real-MPC branch should stop after hardening the
+   hybrid path or continue into wider offline chain-cache generation.
 
 ## Concrete Next Branch
 
@@ -1056,9 +1081,13 @@ Current status:
   - secure WOTS batch generation,
   - public assembly from opened endpoints;
 - `DONE`: cache-entry commitment verification exists for released chain values;
-- `PARTIAL`: the new seam is live in the simulator and the libOTe path, but the
-  offline backend implementation behind it is still cleartext-backed;
-- `OPEN`: no real secure offline chain-generation backend yet.
+- `PARTIAL`: the optional libOTe path now has a real stateful-leaf backend for
+  `q=1`, plus a reusable two-block SHA-256 batch primitive for widening it;
+- `PARTIAL`: that `q=1` leaf is injected under the main
+  `secure_wots_chain_batch(...)` seam in the optional libOTe backend;
+- `PARTIAL`: the remaining `q >= 2` offline range is still cleartext-backed;
+- `OPEN`: full real secure offline chain-generation for the full stateful range
+  is not implemented yet.
 
 ### Phase 5: Implement Dealerless Full Setup `PARTIAL`
 
@@ -1089,8 +1118,11 @@ Current status:
 - `DONE`: the first offline seam is narrowed so the future real backend can
   target the stateful batch without owning the top stateless layer yet;
 - `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
-- `PARTIAL`: this now goes through the right offline batch seam, but the
-  implementation behind that seam is still cleartext-backed, not real MPC;
+- `PARTIAL`: this now goes through the right offline batch seam, and the
+  optional libOTe backend replaces the `q=1` stateful leaf with a real MPC
+  result before persistence;
+- `PARTIAL`: the rest of the offline setup remains cleartext-backed, not real
+  MPC;
 - `OPEN`: no serious setup benchmark against the 1-minute target yet.
 
 ### Phase 6: Implement End-to-End Stateful Signing `PARTIAL`
@@ -1121,6 +1153,13 @@ Current status:
   the cleartext backend;
 - `DONE`: a separate `mpc_simulator_libote` target now exposes the real backend
   through a normal `setup` / `inspect` / `sign` / `verify` CLI;
+- `PARTIAL`: with the new hybrid setup path, the first fresh-state signature
+  (`q=1`) is intended to exercise both:
+  - the real offline stateful-leaf backend,
+  - and the real online `prf_msg` backend
+  through the same simulator seam;
+- `OPEN`: that hybrid `q=1` path still needs remote validation because
+  `shrinks-dev` timed out during this update;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
 ### Phase 7: Malicious-Fault Hardening `PARTIAL`
