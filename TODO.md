@@ -508,14 +508,41 @@ Follow-up:
 - next backend work should target `secure_wots_chain_batch(...)`, not re-open
   the public tree logic.
 
+### 25. Narrow the first offline backend to the stateful batch only
+
+Decision:
+
+- move the top stateless `PK.sl` derivation back out of the offline batch seam,
+  so `secure_wots_chain_batch(...)` now targets the stateful batch only.
+
+Reason:
+
+- this removes the top-layer XMSS work from the first real offline backend
+  target;
+- it matches the intended implementation order:
+  - stateful-only first,
+  - top stateless layer later if needed;
+- it leaves the setup architecture cleaner:
+  - secure stateful batch generation,
+  - cleartext top stateless derivation,
+  - public final assembly.
+
+Follow-up:
+
+- keep using the combined cleartext `SK.seed` for the temporary top stateless
+  fallback in the simulator;
+- the next real backend work should stay focused on replacing the stateful
+  batch logic behind the narrowed seam.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology:
    - larger repeated samples,
    - warm/cold separation,
    - and network-volume reporting.
-2. Start the first real offline backend work behind `secure_wots_chain_batch(...)`:
-   - likely stateful-only first,
+2. Start the first real offline backend work behind the now-narrowed
+   `secure_wots_chain_batch(...)` seam:
+   - stateful-only,
    - with public endpoint opening preserved.
 3. Fill the remaining malicious-fault gaps:
    - malformed or partial-log tampering cases that are still not covered directly.
