@@ -362,21 +362,71 @@ Follow-up:
   tooling does not incorrectly assume that every burned session lacks a
   transcript hash.
 
+### 19. Add a separate libOTe simulator CLI instead of changing the default simulator binary
+
+Decision:
+
+- add `mpc_simulator_libote` as a separate build target and keep the existing
+  default `mpc_simulator` binary cleartext-backed.
+
+Reason:
+
+- this gives a real user-facing simulator/setup/sign/verify CLI for the libOTe
+  backend without forcing:
+  - `libOTe`,
+  - `coproto`,
+  - `macoro`,
+  - and related build complexity
+  into the default developer path;
+- it keeps the "normal repo build" and the "real backend build" clearly
+  separated while still reusing the same `SecureKernels` seam and simulator
+  logic.
+
+Follow-up:
+
+- if the libOTe path becomes the preferred developer workflow later, consider a
+  single CLI with explicit backend selection at build or runtime.
+
+### 20. Add a one-shot remote smoke for the libOTe simulator CLI
+
+Decision:
+
+- add a dedicated `remote-mpc-simulator-libote-smoke.sh` script that builds the
+  libOTe simulator once and then runs:
+  - `setup`,
+  - `inspect`,
+  - `sign`,
+  - `verify`
+  in one remote session.
+
+Reason:
+
+- it validates the real user-facing CLI flow, not just the underlying backend
+  spike;
+- it avoids repeatedly rebuilding the same target across four separate remote
+  invocations;
+- it is a better regression check for future CLI/tooling work than relying on
+  ad hoc manual commands.
+
+Follow-up:
+
+- keep the smoke flow simple and deterministic;
+- if a later CLI adds fault-injection commands, extend the smoke in a separate
+  step instead of bloating the happy-path check.
+
 ## Next Implementation Steps
 
-1. Add a libOTe-enabled simulator/setup CLI target that can use the real
-   backend without depending on the standalone smoke tool.
-2. Add dedicated remote benchmarks for:
+1. Add dedicated remote benchmarks for:
    - standalone `prf_msg` backend latency,
    - end-to-end setup plus one stateful sign using the real backend.
-3. Add malicious-fault tests around the real backend path:
+2. Add malicious-fault tests around the real backend path:
    - stale transcript binding,
    - wrong-share injection,
    - and replay/rollback handling.
-4. Decide whether the next real-MPC branch should:
+3. Decide whether the next real-MPC branch should:
    - extend MPC to offline chain-cache generation,
    - or stop after hardening/benchmarking the online `prf_msg` kernel.
-5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+4. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes
