@@ -131,6 +131,75 @@ Validation currently pending:
 During this update, remote validation was blocked because `ssh shrinks-dev`
 timed out.
 
+## AI Handoff
+
+This file is the handoff source of truth for the stateful-MPC branch.
+
+Another AI continuing from here should assume:
+
+- the repo head already contains the new offline-leaf branch work;
+- heavy C++ builds and tests must run on `shrinks-dev`, not on the local host;
+- the latest branch state is committed and the local worktree was clean at the
+  time this handoff was written;
+- the current blocker is **remote reachability**, not a known local code
+  failure.
+
+Latest commits relevant to the current handoff:
+
+- `72cbe95` `Add libOTe stateful leaf batch spike`
+- `3b49273` `Log hybrid q1 offline backend decision`
+- `b69c954` `Refresh plan after q1 offline backend work`
+
+Primary files for the current branch:
+
+- [include/mpc/libote_sha256_gmw.h](/home/user/shrincs-cpp/include/mpc/libote_sha256_gmw.h)
+- [include/mpc/libote_stateful_leaf_gmw.h](/home/user/shrincs-cpp/include/mpc/libote_stateful_leaf_gmw.h)
+- [include/mpc/stateful_chain_layout.h](/home/user/shrincs-cpp/include/mpc/stateful_chain_layout.h)
+- [src/libote_prf_msg_gmw.cpp](/home/user/shrincs-cpp/src/libote_prf_msg_gmw.cpp)
+- [src/libote_stateful_leaf_gmw.cpp](/home/user/shrincs-cpp/src/libote_stateful_leaf_gmw.cpp)
+- [src/stateful_chain_layout.cpp](/home/user/shrincs-cpp/src/stateful_chain_layout.cpp)
+- [tests/tests.cpp](/home/user/shrincs-cpp/tests/tests.cpp)
+- [tools/mpc_stateful_leaf_gmw/main.cpp](/home/user/shrincs-cpp/tools/mpc_stateful_leaf_gmw/main.cpp)
+- [tools/remote-stateful-leaf-gmw-smoke.sh](/home/user/shrincs-cpp/tools/remote-stateful-leaf-gmw-smoke.sh)
+
+What the new branch does:
+
+- extracts a reusable libOTe two-block SHA-256 GMW batch primitive with
+  explicit public-word masks;
+- adds fixed-layout helpers for the stateful chain-start and chain-step hashes;
+- implements a real libOTe stateful-leaf cache generator for one `q`;
+- injects that real leaf backend into the optional libOTe
+  `secure_wots_chain_batch(...)` path for `q=1`;
+- leaves `q >= 2` and the top stateless `PK.sl` setup path cleartext-backed for
+  now.
+
+Immediate continuation protocol:
+
+1. Check remote reachability first:
+   - `ssh -o ConnectTimeout=5 shrinks-dev "echo ok"`
+2. If the host is reachable, run the blocked validation commands in this order:
+   - `./tools/remote-test.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
+   - `./tools/remote-stateful-leaf-gmw-smoke.sh`
+   - `./tools/remote-mpc-simulator-libote-smoke.sh`
+   - `./tools/remote-mpc-simulator-libote-faults.sh`
+3. If those pass, update this file:
+   - move the pending validation bullets from `PARTIAL`/pending to `DONE`,
+   - record the measured timings for the standalone leaf batch and the hybrid
+     `q=1` setup/sign path.
+4. Only after that, widen the offline backend:
+   - first to a configurable stateful `q` range,
+   - not to the full `HSF + 1` range immediately.
+
+Acceptance criteria for the next branch:
+
+- the standalone libOTe stateful-leaf smoke reproduces the cleartext cache and
+  endpoints for the chosen `q`;
+- the libOTe simulator happy path produces a standard signature on a fresh
+  setup where the first signature uses:
+  - real offline `q=1` leaf generation,
+  - real online `prf_msg`;
+- the fault runner still passes unchanged after the hybrid setup path.
+
 ## Current Conclusions
 
 The main current conclusions are:
@@ -150,6 +219,9 @@ The main current conclusions are:
 
 ## Recent Commits
 
+- `72cbe95` `Add libOTe stateful leaf batch spike`
+- `3b49273` `Log hybrid q1 offline backend decision`
+- `b69c954` `Refresh plan after q1 offline backend work`
 - `63ad137` `Route setup through offline batch kernel`
 - `7571415` `Split setup assembly from WOTS derivation`
 - `5511676` `Record offline setup closure plan`
@@ -1081,10 +1153,15 @@ Current status:
   - secure WOTS batch generation,
   - public assembly from opened endpoints;
 - `DONE`: cache-entry commitment verification exists for released chain values;
+- `PARTIAL`: fixed-layout helpers now exist for the stateful chain-start and
+  chain-step hashes, plus a direct reference test against the current
+  cleartext WOTS chain cache;
 - `PARTIAL`: the optional libOTe path now has a real stateful-leaf backend for
   `q=1`, plus a reusable two-block SHA-256 batch primitive for widening it;
 - `PARTIAL`: that `q=1` leaf is injected under the main
   `secure_wots_chain_batch(...)` seam in the optional libOTe backend;
+- `PARTIAL`: a standalone libOTe stateful-leaf smoke tool and remote runner now
+  exist for validating the new per-leaf backend directly;
 - `PARTIAL`: the remaining `q >= 2` offline range is still cleartext-backed;
 - `OPEN`: full real secure offline chain-generation for the full stateful range
   is not implemented yet.
@@ -1121,6 +1198,8 @@ Current status:
 - `PARTIAL`: this now goes through the right offline batch seam, and the
   optional libOTe backend replaces the `q=1` stateful leaf with a real MPC
   result before persistence;
+- `PARTIAL`: the first fresh-state setup is now intended to persist one real
+  offline leaf (`q=1`) plus cleartext-backed data for the rest of the setup;
 - `PARTIAL`: the rest of the offline setup remains cleartext-backed, not real
   MPC;
 - `OPEN`: no serious setup benchmark against the 1-minute target yet.
@@ -1240,6 +1319,9 @@ Current status:
   - standalone `prf_msg`,
   - libOTe-backed simulator `setup`,
   - and one-signature stateful `sign`;
+- `PARTIAL`: a standalone libOTe stateful-leaf smoke/measurement tool now
+  exists, but there are no validated timing numbers for it yet because the
+  remote host timed out during this update;
 - `PARTIAL`: initial two-run smoke numbers on `shrinks-dev` were:
   - `prf_msg`: about `337-365 ms` with about `351 ms` average,
   - `setup`: about `192-195 ms` with about `193 ms` average,
@@ -1267,7 +1349,11 @@ Current status:
 - `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
 - `DONE`: `mpc_simulator_libote` provides libOTe-backed `setup`, `inspect`,
   `sign`, `verify`, and `wrong-share-burn` commands;
+- `DONE`: `mpc_stateful_leaf_gmw` now provides a standalone libOTe-backed
+  stateful-leaf smoke target;
 - `DONE`: a one-shot remote smoke script exists for the libOTe simulator CLI;
+- `DONE`: a one-shot remote smoke script now exists for the standalone
+  libOTe stateful-leaf tool;
 - `DONE`: a dedicated remote fault runner exists for the libOTe simulator CLI;
 - `DONE`: a dedicated remote benchmark runner exists for the libOTe-backed
   tools;
