@@ -414,15 +414,59 @@ Follow-up:
 - if a later CLI adds fault-injection commands, extend the smoke in a separate
   step instead of bloating the happy-path check.
 
+### 21. Expose late-fault injection through the main libOTe simulator CLI
+
+Decision:
+
+- extend `mpc_simulator_libote` itself with `wrong-share-burn`, and add a
+  dedicated remote fault runner around that main CLI.
+
+Reason:
+
+- it exercises the real backend through the same operator-facing seam used for
+  `setup`, `inspect`, `sign`, and `verify`;
+- it keeps replay/rollback/wrong-share behavior attached to the primary libOTe
+  tool instead of hiding it inside a one-off backend spike binary;
+- it gives a cleaner long-term regression path for late-failure semantics.
+
+Follow-up:
+
+- keep fault coverage mostly in dedicated scripts/tests so the happy-path smoke
+  stays small;
+- if more fault modes are added later, prefer separate subcommands or scripts
+  over making `sign` itself polymorphic.
+
+### 22. Treat the first remote benchmark pass as smoke, not a stable claim
+
+Decision:
+
+- add a dedicated `remote-mpc-libote-bench.sh` runner now, but treat its first
+  numbers as exploratory smoke data rather than final performance claims.
+
+Reason:
+
+- the initial `shrinks-dev` run produced stable-looking `prf_msg` and setup
+  numbers, but stateful sign latency varied sharply across two consecutive runs;
+- that is enough to catch obvious regressions and confirm order of magnitude,
+  but not enough to claim the one-minute target is comfortably met with margin;
+- benchmark methodology needs to distinguish build cost, warmup effects, and
+  remote-host noise before the numbers are relied upon heavily.
+
+Follow-up:
+
+- rerun with larger sample counts and controlled remote load;
+- separate warm/cold runtime measurements;
+- add network-volume reporting before treating the performance section as
+  complete.
+
 ## Next Implementation Steps
 
-1. Add dedicated remote benchmarks for:
-   - standalone `prf_msg` backend latency,
-   - end-to-end setup plus one stateful sign using the real backend.
-2. Add malicious-fault tests around the real backend path:
-   - stale transcript binding,
-   - wrong-share injection,
-   - and replay/rollback handling.
+1. Stabilize the remote benchmark methodology:
+   - larger repeated samples,
+   - warm/cold separation,
+   - and network-volume reporting.
+2. Fill the remaining malicious-fault gaps:
+   - stale transcript/log tampering cases that are still not covered directly.
 3. Decide whether the next real-MPC branch should:
    - extend MPC to offline chain-cache generation,
    - or stop after hardening/benchmarking the online `prf_msg` kernel.
