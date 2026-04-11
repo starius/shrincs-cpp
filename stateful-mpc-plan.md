@@ -179,6 +179,12 @@ one shot". It is:
 - real offline MPC for the stateful WOTS batch first,
 - with the top stateless layer still derived outside that backend.
 
+That narrowing is now reflected in the code shape:
+
+- `secure_wots_chain_batch(...)` feeds the stateful batch and its public
+  endpoint material;
+- the top stateless leaves are derived outside that seam in cleartext for now.
+
 ## Plan To Close The Offline Setup Gap
 
 The main remaining gap is that setup still computes the full clear
@@ -1042,6 +1048,8 @@ Current status:
 - `DONE`: cleartext stateful chain-cache generation exists;
 - `DONE`: a dedicated `secure_wots_chain_batch(...)` seam now exists in
   `SecureKernels`;
+- `DONE`: that seam is now narrowed to the stateful batch only, with the top
+  stateless layer derived outside it for now;
 - `DONE`: persistent cache/share format exists for the simulator;
 - `DONE`: public reconstruction of WOTS leaves and UXMSS auth paths exists;
 - `DONE`: setup is now refactored into:
@@ -1078,6 +1086,8 @@ Current status:
   assembly are implemented in the simulator path;
 - `DONE`: full setup no longer depends on deriving clear public artifacts first
   and only then splitting the stateful cache;
+- `DONE`: the first offline seam is narrowed so the future real backend can
+  target the stateful batch without owning the top stateless layer yet;
 - `DONE`: per-party share directories and persistent state logs are written by the simulator CLI;
 - `PARTIAL`: this now goes through the right offline batch seam, but the
   implementation behind that seam is still cleartext-backed, not real MPC;
