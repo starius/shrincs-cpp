@@ -104,6 +104,55 @@ The next concrete implementation steps are:
 3. decide whether the next real-MPC branch should stop after hardening the
    online kernel or continue into offline chain-cache generation.
 
+## Plan To Close The Offline Setup Gap
+
+The main remaining gap is that setup still computes the full clear
+`stateful_chain_cache` first and only then splits it into party shares.
+
+That is the wrong shape for the real MPC end state.
+
+The closing plan should be:
+
+1. split setup into two phases:
+   - secure WOTS/PRF chain generation,
+   - public assembly from opened WOTS endpoints;
+2. extend the `SecureKernels` seam with one offline batch kernel, roughly
+   `secure_wots_chain_batch(...)`, that:
+   - consumes the two parties' secret shares,
+   - produces XOR shares of the stateful chain cache,
+   - and opens only the WOTS chain endpoints plus any temporary public
+     commitment material needed by the current simulator path;
+3. keep Merkle/XMSS/UXMSS tree work public:
+   - build stateful leaves from the opened stateful WOTS endpoints,
+   - derive `sf`,
+   - build the stateful auth cache,
+   - build the top stateless leaves from opened top-layer WOTS endpoints,
+   - derive `sl`,
+   - derive final `PK.root`;
+4. keep the current public commitment check as an intermediate step, but treat
+   it as provisional:
+   - today the simulator checks public SHA3-256 commitments to the combined
+     released chain values,
+   - later this should likely become a more MPC-native share authentication
+     mechanism rather than "open digest of every secret chain value";
+5. batch and parallelize aggressively:
+   - q ranges,
+   - WOTS chain ranges,
+   - triple pre-generation,
+   - remote-only heavy execution on `shrinks-dev`.
+
+Important consequence:
+
+- closing the setup gap does **not** require MPC for the Merkle/tree logic;
+- it requires MPC only for the secret WOTS/PRF chain generation.
+
+That is why the next implementation branch should focus on:
+
+- introducing the offline batch-kernel seam,
+- refactoring setup into "secure generation" plus "public assembly",
+- and only then deciding how much of that batch kernel to implement with a real
+  malicious/PQ backend in this repo.
+
 ## Scope And Non-Goals
 
 ### In scope
