@@ -648,6 +648,32 @@ TEST(MPCSetupTest, StatefulChainCommitmentsDetectTampering) {
     EXPECT_THROW(MPC::verify_stateful_signature_chain_values(artifacts, q, msg_digits, chain_values), std::runtime_error);
 }
 
+TEST(MPCSetupTest, PublicAssemblyMatchesDirectDerivation) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+
+    std::vector<unsigned char> stateful_chain_cache;
+    auto public_material = MPC::derive_stateful_setup_public_material(
+        sk.seed.data(),
+        pk.seed.data(),
+        &stateful_chain_cache);
+    auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, pk.seed.data());
+    auto direct = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
+
+    EXPECT_EQ(stateful_chain_cache, direct.stateful_chain_cache);
+    EXPECT_EQ(assembled.stateful_chain_commitments, direct.stateful_chain_commitments);
+    EXPECT_EQ(assembled.stateful_leaves, direct.stateful_leaves);
+    EXPECT_EQ(assembled.stateful_auth_cache, direct.stateful_auth_cache);
+    EXPECT_EQ(assembled.top_stateless_leaves, direct.top_stateless_leaves);
+    EXPECT_EQ(assembled.sf, direct.sf);
+    EXPECT_EQ(assembled.sl, direct.sl);
+    EXPECT_EQ(assembled.pk.seed, direct.pk.seed);
+    EXPECT_EQ(assembled.pk.root, direct.pk.root);
+}
+
 TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
     auto party0_log = unique_state_log_path("mpc-sim-party0");
     auto party1_log = unique_state_log_path("mpc-sim-party1");

@@ -27,6 +27,13 @@ namespace MPC
     {
     }
 
+    StatefulSetupPublicMaterial::StatefulSetupPublicMaterial()
+        : stateful_chain_commitments((HSF + 1) * L * W * TRANSCRIPT_HASH_LEN),
+          stateful_endpoints((HSF + 1) * L * N),
+          top_stateless_endpoints((1u << H_PRIME) * L * N)
+    {
+    }
+
     size_t stateful_chain_cache_offset(uint32_t q, uint32_t chain, uint32_t step)
     {
         validate_q(q);
@@ -57,6 +64,32 @@ namespace MPC
         }
 
         return (((static_cast<size_t>(q) - 1) * L + chain) * W + step) * TRANSCRIPT_HASH_LEN;
+    }
+
+    size_t stateful_endpoint_offset(uint32_t q, uint32_t chain)
+    {
+        validate_q(q);
+
+        if (chain >= L)
+        {
+            throw std::runtime_error("Invalid WOTS chain index");
+        }
+
+        return (((static_cast<size_t>(q) - 1) * L) + chain) * N;
+    }
+
+    size_t top_stateless_endpoint_offset(uint32_t idx, uint32_t chain)
+    {
+        if (idx >= (1u << H_PRIME))
+        {
+            throw std::runtime_error("Invalid top stateless leaf index");
+        }
+        if (chain >= L)
+        {
+            throw std::runtime_error("Invalid WOTS chain index");
+        }
+
+        return (static_cast<size_t>(idx) * L + chain) * N;
     }
 
     size_t stateful_auth_cache_offset(uint32_t q)
@@ -113,9 +146,13 @@ namespace MPC
         }
     }
 
-    StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed)
+    StatefulSetupPublicMaterial derive_stateful_setup_public_material(
+        const unsigned char* sk_seed,
+        const unsigned char* pk_seed,
+        std::vector<unsigned char>* stateful_chain_cache_out)
     {
-        StatefulSetupArtifacts artifacts;
+        StatefulSetupPublicMaterial public_material;
+        std::vector<unsigned char> stateful_chain_cache((HSF + 1) * L * W * N);
         unsigned char* adrs = new unsigned char[32]();
 
         SHA256_CTX hash_ctx;
@@ -131,25 +168,87 @@ namespace MPC
         for (uint32_t q = 1; q <= HSF + 1; q++)
         {
             size_t chain_cache_offset = stateful_chain_cache_offset(q, 0, 0);
-            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, q, true, artifacts.stateful_chain_cache.data() + chain_cache_offset);
+            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, q, true, stateful_chain_cache.data() + chain_cache_offset);
 
             for (uint32_t i = 0; i < L; i++)
             {
                 for (uint32_t step = 0; step < W; step++)
                 {
                     size_t cache_offset = stateful_chain_cache_offset(q, i, step);
-                    auto digest = sha3_256_digest(artifacts.stateful_chain_cache.data() + cache_offset, N);
+                    auto digest = sha3_256_digest(stateful_chain_cache.data() + cache_offset, N);
                     memcpy(
-                        artifacts.stateful_chain_commitments.data() + stateful_chain_commitment_offset(q, i, step),
+                        public_material.stateful_chain_commitments.data() + stateful_chain_commitment_offset(q, i, step),
                         digest.data(),
                         digest.size());
                 }
 
                 size_t endpoint_offset = stateful_chain_cache_offset(q, i, W - 1);
-                memcpy(endpoints.data() + i * N, artifacts.stateful_chain_cache.data() + endpoint_offset, N);
+                memcpy(endpoints.data() + i * N, stateful_chain_cache.data() + endpoint_offset, N);
+                memcpy(
+                    public_material.stateful_endpoints.data() + stateful_endpoint_offset(q, i),
+                    endpoints.data() + i * N,
+                    N);
             }
+        }
 
-            auto leaf = WOTS_C::wots_public_key_from_endpoints(endpoints.data(), hash_ctx, adrs, q, true);
+        std::vector<unsigned char> stateless_chain_cache(L * W * N);
+        setLayerAddress(adrs, D - 1);
+        setTreeAddress(adrs, 0, 0);
+        for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
+        {
+            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, idx, false, stateless_chain_cache.data());
+
+            for (uint32_t i = 0; i < L; i++)
+            {
+                memcpy(endpoints.data() + i * N, stateless_chain_cache.data() + (i * W + (W - 1)) * N, N);
+                memcpy(
+                    public_material.top_stateless_endpoints.data() + top_stateless_endpoint_offset(idx, i),
+                    endpoints.data() + i * N,
+                    N);
+            }
+        }
+
+        delete[] adrs;
+
+        if (stateful_chain_cache_out != nullptr)
+        {
+            *stateful_chain_cache_out = std::move(stateful_chain_cache);
+        }
+
+        return public_material;
+    }
+
+    StatefulSetupArtifacts assemble_stateful_setup_artifacts(
+        const StatefulSetupPublicMaterial& public_material,
+        const unsigned char* pk_seed)
+    {
+        if (public_material.stateful_chain_commitments.size() != static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN ||
+            public_material.stateful_endpoints.size() != static_cast<size_t>(HSF + 1) * L * N ||
+            public_material.top_stateless_endpoints.size() != static_cast<size_t>(1u << H_PRIME) * L * N)
+        {
+            throw std::runtime_error("Unexpected public setup material size");
+        }
+
+        StatefulSetupArtifacts artifacts;
+        artifacts.stateful_chain_commitments = public_material.stateful_chain_commitments;
+
+        unsigned char* adrs = new unsigned char[32]();
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+        setLayerAddress(adrs, 0);
+        setTreeAddress(adrs, 0, 0);
+        for (uint32_t q = 1; q <= HSF + 1; q++)
+        {
+            auto leaf = WOTS_C::wots_public_key_from_endpoints(
+                public_material.stateful_endpoints.data() + stateful_endpoint_offset(q, 0),
+                hash_ctx,
+                adrs,
+                q,
+                true);
             memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
             delete[] leaf;
         }
@@ -165,19 +264,16 @@ namespace MPC
             delete[] auth;
         }
 
-        std::vector<unsigned char> stateless_chain_cache(L * W * N);
         setLayerAddress(adrs, D - 1);
         setTreeAddress(adrs, 0, 0);
         for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
         {
-            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, idx, false, stateless_chain_cache.data());
-
-            for (uint32_t i = 0; i < L; i++)
-            {
-                memcpy(endpoints.data() + i * N, stateless_chain_cache.data() + (i * W + (W - 1)) * N, N);
-            }
-
-            auto leaf = WOTS_C::wots_public_key_from_endpoints(endpoints.data(), hash_ctx, adrs, idx, false);
+            auto leaf = WOTS_C::wots_public_key_from_endpoints(
+                public_material.top_stateless_endpoints.data() + top_stateless_endpoint_offset(idx, 0),
+                hash_ctx,
+                adrs,
+                idx,
+                false);
             memcpy(artifacts.top_stateless_leaves.data() + idx * N, leaf, N);
             delete[] leaf;
         }
@@ -197,6 +293,15 @@ namespace MPC
         HASH::sha256_finalize(root_ctx, artifacts.pk.root.data());
 
         delete[] adrs;
+        return artifacts;
+    }
+
+    StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed)
+    {
+        std::vector<unsigned char> stateful_chain_cache;
+        auto public_material = derive_stateful_setup_public_material(sk_seed, pk_seed, &stateful_chain_cache);
+        auto artifacts = assemble_stateful_setup_artifacts(public_material, pk_seed);
+        artifacts.stateful_chain_cache = std::move(stateful_chain_cache);
         return artifacts;
     }
 }
