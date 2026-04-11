@@ -56,6 +56,20 @@ namespace {
             throw std::runtime_error("failed to flush test file");
         }
     }
+
+    std::string replace_first_or_throw(
+        const std::string& input,
+        const std::string& needle,
+        const std::string& replacement) {
+        auto pos = input.find(needle);
+        if (pos == std::string::npos) {
+            throw std::runtime_error("failed to find expected test substring");
+        }
+
+        auto out = input;
+        out.replace(pos, needle.size(), replacement);
+        return out;
+    }
 }
 
 TEST(WOTSTest, SignVerify) {
@@ -828,7 +842,7 @@ TEST(MPCSimulatorTest, LogRollbackMismatchStopsBeforeReserve) {
         (void)MPC::simulate_local_stateful_sign(setup, message, "sid-after-rollback");
         FAIL() << "mismatched q logs should fail";
     } catch (const std::runtime_error& ex) {
-        EXPECT_NE(std::string(ex.what()).find("Party state logs disagree on q"), std::string::npos);
+        EXPECT_NE(std::string(ex.what()).find("Party state logs disagree on session history"), std::string::npos);
     }
 
     MPC::StatefulSigningStore store0(party0_log);
@@ -839,6 +853,39 @@ TEST(MPCSimulatorTest, LogRollbackMismatchStopsBeforeReserve) {
     ASSERT_EQ(store1.sessions().size(), 1u);
     EXPECT_EQ(store1.sessions()[0].sid, "sid-good");
     EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, TranscriptHistoryMismatchStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-history-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-history-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x61);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-history-good");
+    auto tampered_party0_log = replace_first_or_throw(
+        read_text_file(party0_log),
+        first.transcript_hash,
+        std::string(first.transcript_hash.size(), '0'));
+    write_text_file(party0_log, tampered_party0_log);
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-history-next");
+        FAIL() << "tampered transcript history should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Party state logs disagree on session history"), std::string::npos);
+    }
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store0.next_q(), 2u);
+    EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store0.sessions().size(), 1u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    EXPECT_NE(store0.sessions()[0].transcript_hash, store1.sessions()[0].transcript_hash);
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);

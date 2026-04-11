@@ -44,6 +44,43 @@ namespace MPC
             {
             }
         }
+
+        bool same_optional_string(
+            const std::optional<std::string>& lhs,
+            const std::optional<std::string>& rhs)
+        {
+            return lhs.has_value() == rhs.has_value() &&
+                (!lhs.has_value() || *lhs == *rhs);
+        }
+
+        void ensure_matching_session_history(
+            const StatefulSigningStore& store0,
+            const StatefulSigningStore& store1)
+        {
+            if (store0.key_id() != store1.key_id())
+            {
+                throw std::runtime_error("Party state logs disagree on key id");
+            }
+
+            if (store0.sessions().size() != store1.sessions().size())
+            {
+                throw std::runtime_error("Party state logs disagree on session history");
+            }
+
+            for (size_t i = 0; i < store0.sessions().size(); i++)
+            {
+                const auto& lhs = store0.sessions()[i];
+                const auto& rhs = store1.sessions()[i];
+                if (lhs.sid != rhs.sid ||
+                    lhs.q != rhs.q ||
+                    lhs.message_hash != rhs.message_hash ||
+                    !same_optional_string(lhs.transcript_hash, rhs.transcript_hash) ||
+                    lhs.status != rhs.status)
+                {
+                    throw std::runtime_error("Party state logs disagree on session history");
+                }
+            }
+        }
     }
 
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels)
@@ -90,6 +127,7 @@ namespace MPC
         StatefulSigningStore store1(setup.party1.state_log_path);
         store0.initialize_key(setup.key_id);
         store1.initialize_key(setup.key_id);
+        ensure_matching_session_history(store0, store1);
 
         if (store0.active_session().has_value() || store1.active_session().has_value())
         {

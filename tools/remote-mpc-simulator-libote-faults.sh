@@ -54,11 +54,35 @@ ssh "${REMOTE}" "
     exit 1
   fi
   cat /tmp/mpc-libote-rollback.err
-  grep -q 'Party state logs disagree on q' /tmp/mpc-libote-rollback.err
+  grep -q 'Party state logs disagree on session history' /tmp/mpc-libote-rollback.err
   ROLLBACK_INSPECT=\$("\${BIN}" inspect \"\${ROLLBACK_DIR}\")
   printf '%s\n' \"\${ROLLBACK_INSPECT}\"
   printf '%s\n' \"\${ROLLBACK_INSPECT}\" | grep -q '^next_q_party0=1$'
   printf '%s\n' \"\${ROLLBACK_INSPECT}\" | grep -q '^next_q_party1=2$'
+
+  echo '== transcript-history-mismatch =='
+  HISTORY_DIR='${STATE_BASE}-history'
+  rm -rf \"\${HISTORY_DIR}\"
+  \"\${BIN}\" setup \"\${HISTORY_DIR}\"
+  HISTORY_SIGN_OUT=\$("\${BIN}" sign \"\${HISTORY_DIR}\" 'sid-history-good' '${MESSAGE_HEX}')
+  printf '%s\n' \"\${HISTORY_SIGN_OUT}\"
+  TRANSCRIPT_HASH=\$(printf '%s\n' \"\${HISTORY_SIGN_OUT}\" | awk -F= '/^transcript_hash=/{print \$2}')
+  if [[ -z \"\${TRANSCRIPT_HASH}\" ]]; then
+    echo 'failed to extract transcript hash for history-mismatch scenario' >&2
+    exit 1
+  fi
+  ZERO_HASH=\$(printf '0%.0s' \$(seq 1 \${#TRANSCRIPT_HASH}))
+  sed -i \"0,/\${TRANSCRIPT_HASH}/s//\${ZERO_HASH}/\" \"\${HISTORY_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${HISTORY_DIR}\" 'sid-history-next' '${MESSAGE_HEX}' >/tmp/mpc-libote-history.out 2>/tmp/mpc-libote-history.err; then
+    echo 'history mismatch unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-history.err
+  grep -q 'Party state logs disagree on session history' /tmp/mpc-libote-history.err
+  HISTORY_INSPECT=\$("\${BIN}" inspect \"\${HISTORY_DIR}\")
+  printf '%s\n' \"\${HISTORY_INSPECT}\"
+  printf '%s\n' \"\${HISTORY_INSPECT}\" | grep -q '^next_q_party0=2$'
+  printf '%s\n' \"\${HISTORY_INSPECT}\" | grep -q '^next_q_party1=2$'
 
   echo '== wrong-share-burn =='
   BURN_DIR='${STATE_BASE}-wrong-share'
