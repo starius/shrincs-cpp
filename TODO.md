@@ -759,13 +759,41 @@ Follow-up:
 - if widening resumes, validate from `q<=4` outward instead of pretending the
   branch still has no data above `q<=2`.
 
+### 36. Trim the remote `libOTe` silent bootstrap to library-only targets
+
+Decision:
+
+- keep `tools/remote-bootstrap-libote-silent.sh` pre-cloning the pinned
+  `coproto` checkout and patching upstream `libOTe` / `cryptoTools` /
+  `coproto` CMake files on the remote so `*_BUILD_TESTS=OFF` and
+  `*_BUILD_FRONTEND=OFF` actually take effect during the silent install.
+
+Reason:
+
+- on 2026-04-11, `./tools/remote-bootstrap-libote-silent.sh` completed on
+  `shrinks-dev` without building `coproto/tests`, `coproto/frontend`,
+  `tests_cryptoTools`, `frontend_cryptoTools`, or `libOTe_Tests`;
+- `./tools/remote-mpc-simulator-libote-smoke.sh` still passed against that
+  trimmed install;
+- `./tools/remote-stateful-leaf-gmw-smoke.sh` still passed against that
+  trimmed install too.
+
+Follow-up:
+
+- if this remote bootstrap path is going to stay long-term, upstream the
+  smallest safe subset of these guards or vendor a smaller dependency snapshot
+  so the bootstrap script no longer relies on runtime patching;
+- trim the remaining upstream install noise, especially the `include/**/CMakeFiles`
+  artifacts currently copied into `/root/shrincs-cpp/.deps/libote-silent`.
+
 ## Next Implementation Steps
 
 1. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-2. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
-   tests/frontends that are irrelevant to this repo.
+2. Decide whether to keep the current runtime-patched remote bootstrap as-is, or
+   spend the next developer-UX pass upstreaming / vendoring that trim before
+   CI and dev-shell work resumes.
 
 ## Remote Work Notes
 

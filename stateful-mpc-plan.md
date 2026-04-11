@@ -197,6 +197,19 @@ Widened-range validation on 2026-04-11:
   - `q<=4` is now a validated stress point, but not yet a comfortable routine
     target because setup is effectively at the one-minute boundary.
 
+Remote bootstrap trim on 2026-04-11:
+
+- `./tools/remote-bootstrap-libote-silent.sh` now completes on `shrinks-dev`
+  without building upstream `coproto/tests`, `coproto/frontend`,
+  `tests_cryptoTools`, `frontend_cryptoTools`, or `libOTe_Tests`;
+- `./tools/remote-mpc-simulator-libote-smoke.sh` still passed against that
+  trimmed install;
+- `./tools/remote-stateful-leaf-gmw-smoke.sh` still passed against that
+  trimmed install;
+- the remaining dependency follow-up is no longer the build surface itself, but
+  whether to upstream / vendor that patch set and whether to trim the remaining
+  `include/**/CMakeFiles` install noise.
+
 ## AI Handoff
 
 This file is the handoff source of truth for the stateful-MPC branch.
@@ -215,11 +228,15 @@ Another AI continuing from here should assume:
 - the widened range path is green at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`, and
   the `q<=4` smoke/benchmark path is also green but sits near the current setup
   target boundary;
+- the remote `libOTe` silent bootstrap is now trimmed to library-only targets,
+  although it still relies on runtime patching of upstream CMake files;
 - the remaining work is no longer basic correctness:
   - decide whether to keep pushing the real offline range wider,
   - decide whether the next branch should extend MPC deeper into offline setup
     or stop after hardening/benchmarking the hybrid path,
-  - and trim the remote bootstrap/build surface.
+  - decide whether to upstream / vendor the remote bootstrap trim,
+  - and decide how much more Phase 9 CI / developer-UX work is worth doing
+    before the next protocol branch.
 
 Latest commits relevant to the current handoff:
 
@@ -1489,6 +1506,9 @@ Current status:
 - `DONE`: a dedicated remote fault runner exists for the libOTe simulator CLI;
 - `DONE`: a dedicated remote benchmark runner exists for the libOTe-backed
   tools;
+- `DONE`: the remote `libOTe` silent bootstrap now skips upstream tests /
+  frontends and still supports the libOTe simulator and standalone stateful-leaf
+  smoke paths;
 - `OPEN`: no CI job yet.
 
 ## Performance Targets
