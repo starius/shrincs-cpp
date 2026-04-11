@@ -91,6 +91,52 @@ The most important delivered items since the earlier plan draft are:
   `setup -> inspect -> sign -> verify`;
 - a remote end-to-end stateful-sign smoke using that real online backend.
 
+## Validation Snapshot
+
+Recent validation completed on `shrinks-dev`:
+
+- remote OT smoke passed for `MR_KYBER` base OT and `KOS` extension;
+- remote libOTe `prf_msg` smoke passed with malicious `SilentOtTriple` GMW;
+- remote libOTe simulator CLI smoke passed for:
+  - `setup`,
+  - `inspect`,
+  - `sign`,
+  - `verify`;
+- remote libOTe fault runner passed for:
+  - duplicate-`sid` replay rejection,
+  - rollback mismatch,
+  - transcript-history mismatch,
+  - late wrong-share burn;
+- remote test slices covering kernel/setup/simulator/persistence are passing
+  after the setup seam refactor.
+
+## Current Conclusions
+
+The main current conclusions are:
+
+1. the online MPC blocker is no longer the main problem:
+   - `secure_prf_msg(...)` already has a real malicious/PQ backend;
+2. the remaining architectural blocker is now isolated behind
+   `secure_wots_chain_batch(...)`;
+3. setup is finally shaped correctly:
+   - secure WOTS batch generation,
+   - public assembly from opened endpoints;
+4. the next implementation branch should target the first real offline backend,
+   likely stateful-only first, before trying to push the top stateless layer
+   into MPC too early;
+5. performance instrumentation exists, but the sign timings are still too noisy
+   to treat as stable claims.
+
+## Recent Commits
+
+- `63ad137` `Route setup through offline batch kernel`
+- `7571415` `Split setup assembly from WOTS derivation`
+- `5511676` `Record offline setup closure plan`
+- `2a3058a` `Refresh MPC status after history checks`
+- `9113317` `Check session history before signing`
+- `db42a0e` `Harden libOTe simulator fault coverage`
+- `d03c1a4` `Add remote libOTe benchmark runner`
+
 ## Immediate Next Steps
 
 The next concrete implementation steps are:
