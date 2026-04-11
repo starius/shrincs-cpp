@@ -107,6 +107,23 @@ ssh "${REMOTE}" "
     exit 1
   fi
 
+  echo '== malformed-reservation-line =='
+  MALFORMED_RESERVATION_DIR='${STATE_BASE}-malformed-reservation'
+  rm -rf \"\${MALFORMED_RESERVATION_DIR}\"
+  \"\${BIN}\" setup \"\${MALFORMED_RESERVATION_DIR}\"
+  \"\${BIN}\" sign \"\${MALFORMED_RESERVATION_DIR}\" 'sid-reservation-good' '${MESSAGE_HEX}'
+  sed -i 's/^reserved sid-reservation-good .*/reserved sid-reservation-good/' \"\${MALFORMED_RESERVATION_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${MALFORMED_RESERVATION_DIR}\" 'sid-reservation-next' '${MESSAGE_HEX}' >/tmp/mpc-libote-malformed-reservation.out 2>/tmp/mpc-libote-malformed-reservation.err; then
+    echo 'malformed reservation line unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-malformed-reservation.err
+  grep -q 'Malformed reservation line in state log' /tmp/mpc-libote-malformed-reservation.err
+  if grep -q 'sid-reservation-next' \"\${MALFORMED_RESERVATION_DIR}/party0.log\"; then
+    echo 'malformed reservation scenario unexpectedly appended a new session' >&2
+    exit 1
+  fi
+
   echo '== malformed-terminal-line =='
   MALFORMED_TERMINAL_DIR='${STATE_BASE}-malformed-terminal'
   rm -rf \"\${MALFORMED_TERMINAL_DIR}\"
@@ -121,6 +138,22 @@ ssh "${REMOTE}" "
   grep -q 'Malformed terminal line in state log' /tmp/mpc-libote-malformed-terminal.err
   if grep -q 'sid-terminal-next' \"\${MALFORMED_TERMINAL_DIR}/party0.log\"; then
     echo 'malformed terminal scenario unexpectedly appended a new session' >&2
+    exit 1
+  fi
+
+  echo '== repeated-key-metadata =='
+  REPEATED_KEY_DIR='${STATE_BASE}-repeated-key'
+  rm -rf \"\${REPEATED_KEY_DIR}\"
+  \"\${BIN}\" setup \"\${REPEATED_KEY_DIR}\"
+  printf '%s\n' 'key repeated-key' >> \"\${REPEATED_KEY_DIR}/party0.log\"
+  if \"\${BIN}\" sign \"\${REPEATED_KEY_DIR}\" 'sid-repeated-key' '${MESSAGE_HEX}' >/tmp/mpc-libote-repeated-key.out 2>/tmp/mpc-libote-repeated-key.err; then
+    echo 'repeated key metadata unexpectedly succeeded' >&2
+    exit 1
+  fi
+  cat /tmp/mpc-libote-repeated-key.err
+  grep -q 'State log repeats key metadata' /tmp/mpc-libote-repeated-key.err
+  if grep -q 'sid-repeated-key' \"\${REPEATED_KEY_DIR}/party0.log\"; then
+    echo 'repeated key metadata scenario unexpectedly appended a new session' >&2
     exit 1
   fi
 

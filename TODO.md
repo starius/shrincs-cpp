@@ -697,6 +697,26 @@ Follow-up:
   repeated key metadata through the remote operator-facing scripts, not just the
   in-process unit tests.
 
+### 33. Close the remaining malformed-log operator faults
+
+Decision:
+
+- extend malformed-log hardening to cover malformed reservation lines and
+  repeated key metadata in both the unit tests and the remote libOTe fault
+  runner.
+
+Reason:
+
+- after the transcript/terminal coverage landed, the remaining gap was that the
+  operator-facing CLI still had no direct proof that key/reservation parser
+  failures abort before any new reservation is appended.
+
+Follow-up:
+
+- if future parser checks are added, mirror them in both the in-process tests
+  and the remote fault runner so the CLI coverage does not lag behind the local
+  simulator coverage.
+
 ## Next Implementation Steps
 
 1. Stabilize the remote benchmark methodology now that the branch is green:
@@ -717,13 +737,10 @@ Follow-up:
    acceptable:
    - next small step: a configurable `q` range,
    - not the whole setup at once.
-3. Extend malformed-log hardening a bit further:
-   - malformed reservation lines,
-   - and repeated key metadata in the remote operator-facing fault scripts.
-4. Decide whether the next real-MPC branch should:
+3. Decide whether the next real-MPC branch should:
    - extend MPC to more offline chain-cache generation,
    - or stop after hardening/benchmarking the hybrid `q=1` path.
-5. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
+4. Trim the remote `libOTe` silent bootstrap path so it stops compiling upstream
    tests/frontends that are irrelevant to this repo.
 
 ## Remote Work Notes

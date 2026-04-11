@@ -1314,7 +1314,7 @@ Current status:
   range is widened to `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend.
 
-### Phase 7: Malicious-Fault Hardening `PARTIAL`
+### Phase 7: Malicious-Fault Hardening `DONE`
 
 Deliverables:
 
@@ -1351,7 +1351,9 @@ Current status:
   - rollback mismatch,
   - transcript-history mismatch,
   - malformed transcript-line rejection,
+  - malformed reservation-line rejection,
   - malformed terminal-line rejection,
+  - repeated key-metadata rejection,
   - and late wrong-share burn
   through the real libOTe simulator CLI;
 - `DONE`: simulator signing now compares full prior session history across the
@@ -1359,13 +1361,13 @@ Current status:
 - `DONE`: local simulator tests now cover transcript-history tampering with
   unchanged `next_q`;
 - `DONE`: local simulator tests now cover malformed transcript lines and
-  malformed terminal lines, and assert that signing aborts before any new
-  reservation is appended;
-- `PARTIAL`: tampering tests now cover commitments, transcript binding, replay,
-  rollback, malformed transcript/terminal lines, and early/late fault
-  separation;
-- `OPEN`: malformed reservation lines and repeated key metadata are still not
-  covered through the remote operator-facing fault scripts.
+  malformed reservation lines, malformed terminal lines, and repeated key
+  metadata, and assert that signing aborts before any new reservation is
+  appended;
+- `DONE`: current v0 malicious-fault hardening coverage now spans commitments,
+  transcript binding, replay, rollback, malformed log parsing, duplicate key
+  metadata, and early/late fault separation across local tests and the remote
+  libOTe fault runner.
 
 ### Phase 8: Performance Pass `PARTIAL`
 

@@ -424,6 +424,20 @@ TEST(StateStoreTest, RejectsMalformedTranscriptLineOnLoad) {
     std::filesystem::remove(path);
 }
 
+TEST(StateStoreTest, RejectsMalformedReservationLineOnLoad) {
+    auto path = unique_state_log_path("state-store-malformed-reservation");
+    write_text_file(path, "key key-1\nreserved sid-1\n");
+
+    try {
+        MPC::StatefulSigningStore store(path);
+        FAIL() << "malformed reservation line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed reservation line in state log"), std::string::npos);
+    }
+
+    std::filesystem::remove(path);
+}
+
 TEST(StateStoreTest, RejectsMalformedTerminalLineOnLoad) {
     auto path = unique_state_log_path("state-store-malformed-terminal");
     write_text_file(path, "key key-1\nreserved sid-1 1 deadbeef\nconsumed\n");
@@ -433,6 +447,20 @@ TEST(StateStoreTest, RejectsMalformedTerminalLineOnLoad) {
         FAIL() << "malformed terminal line should fail";
     } catch (const std::runtime_error& ex) {
         EXPECT_NE(std::string(ex.what()).find("Malformed terminal line in state log"), std::string::npos);
+    }
+
+    std::filesystem::remove(path);
+}
+
+TEST(StateStoreTest, RejectsRepeatedKeyMetadataOnLoad) {
+    auto path = unique_state_log_path("state-store-repeated-key");
+    write_text_file(path, "key key-1\nkey key-1\n");
+
+    try {
+        MPC::StatefulSigningStore store(path);
+        FAIL() << "repeated key metadata should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("State log repeats key metadata"), std::string::npos);
     }
 
     std::filesystem::remove(path);
@@ -1094,6 +1122,38 @@ TEST(MPCSimulatorTest, MalformedTranscriptLineStopsBeforeReserve) {
     std::filesystem::remove(party1_log);
 }
 
+TEST(MPCSimulatorTest, MalformedReservationLineStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-malformed-reservation-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-malformed-reservation-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x72);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-reservation-good");
+    auto malformed_party0_log = replace_line_with_prefix_or_throw(
+        read_text_file(party0_log),
+        "reserved sid-reservation-good ",
+        "reserved sid-reservation-good\n");
+    write_text_file(party0_log, malformed_party0_log);
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-reservation-next");
+        FAIL() << "malformed reservation line should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("Malformed reservation line in state log"), std::string::npos);
+    }
+
+    EXPECT_EQ(read_text_file(party0_log).find("sid-reservation-next"), std::string::npos);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    ASSERT_TRUE(store1.sessions()[0].transcript_hash.has_value());
+    EXPECT_EQ(*store1.sessions()[0].transcript_hash, first.transcript_hash);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
 TEST(MPCSimulatorTest, MalformedTerminalLineStopsBeforeReserve) {
     auto party0_log = unique_state_log_path("mpc-sim-malformed-terminal-party0");
     auto party1_log = unique_state_log_path("mpc-sim-malformed-terminal-party1");
@@ -1121,6 +1181,39 @@ TEST(MPCSimulatorTest, MalformedTerminalLineStopsBeforeReserve) {
     ASSERT_EQ(store1.sessions().size(), 1u);
     ASSERT_TRUE(store1.sessions()[0].transcript_hash.has_value());
     EXPECT_EQ(*store1.sessions()[0].transcript_hash, first.transcript_hash);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, RepeatedKeyMetadataStopsBeforeReserve) {
+    auto party0_log = unique_state_log_path("mpc-sim-repeated-key-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-repeated-key-party1");
+
+    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x73);
+
+    {
+        MPC::StatefulSigningStore store0(party0_log);
+        store0.initialize_key(setup.key_id);
+        MPC::StatefulSigningStore store1(party1_log);
+        store1.initialize_key(setup.key_id);
+    }
+
+    write_text_file(party0_log, read_text_file(party0_log) + "key " + setup.key_id + "\n");
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-repeated-key");
+        FAIL() << "repeated key metadata should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(std::string(ex.what()).find("State log repeats key metadata"), std::string::npos);
+    }
+
+    EXPECT_EQ(read_text_file(party0_log).find("sid-repeated-key"), std::string::npos);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store1.key_id(), std::optional<std::string>(setup.key_id));
+    EXPECT_EQ(store1.next_q(), 1u);
+    EXPECT_TRUE(store1.sessions().empty());
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);
