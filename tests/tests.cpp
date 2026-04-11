@@ -9,6 +9,7 @@
 #include "mpc/prf_msg_layout.h"
 #include "mpc/protocol.h"
 #include "mpc/simulator.h"
+#include "mpc/stateful_chain_layout.h"
 #include "mpc/stateful_setup.h"
 #include "mpc/state_store.h"
 
@@ -574,6 +575,57 @@ TEST(MPCPrfMsgLayoutTest, RejectsUnexpectedMessageLength) {
     std::vector<unsigned char> short_message(31, 0xAA);
 
     EXPECT_THROW(MPC::build_stateful_prf_msg_layout(pk_seed.data(), short_message), std::runtime_error);
+}
+
+TEST(MPCStatefulChainLayoutTest, StartAndStepLayoutsMatchCurrentChainCache) {
+    PublicKey pk = PublicKey();
+    SecretKey sk = SecretKey();
+    State state = State();
+
+    shrincs_key_gen(pk, sk, state);
+
+    std::vector<unsigned char> chain_cache(L * W * N);
+    std::array<unsigned char, 32> adrs{};
+    SHA256_CTX hash_ctx;
+    SHA256_Init(&hash_ctx);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+    setLayerAddress(adrs.data(), 0);
+    setTreeAddress(adrs.data(), 0, 0);
+    WOTS_C::wots_chain_cache(sk.seed.data(), hash_ctx, adrs.data(), 5, true, chain_cache.data());
+
+    const auto start_layout = MPC::build_stateful_chain_start_layout(pk.seed.data(), 5, 7);
+    const auto start_block1 = MPC::assemble_stateful_chain_secret_block(sk.seed.data(), start_layout);
+
+    std::array<unsigned char, 32> start_hash{};
+    SHA256_CTX start_ctx;
+    SHA256_Init(&start_ctx);
+    SHA256_Update(&start_ctx, start_layout.block0.data(), start_layout.block0.size());
+    SHA256_Update(&start_ctx, start_block1.data(), start_block1.size());
+    SHA256_Final(start_hash.data(), &start_ctx);
+
+    EXPECT_TRUE(memcmp(
+        start_hash.data(),
+        chain_cache.data() + MPC::stateful_chain_cache_offset(5, 7, 0),
+        N) == 0);
+
+    const auto step_layout = MPC::build_stateful_chain_step_layout(pk.seed.data(), 5, 7, 0);
+    const auto step_block1 = MPC::assemble_stateful_chain_secret_block(
+        chain_cache.data() + MPC::stateful_chain_cache_offset(5, 7, 0),
+        step_layout);
+
+    std::array<unsigned char, 32> step_hash{};
+    SHA256_CTX step_ctx;
+    SHA256_Init(&step_ctx);
+    SHA256_Update(&step_ctx, step_layout.block0.data(), step_layout.block0.size());
+    SHA256_Update(&step_ctx, step_block1.data(), step_block1.size());
+    SHA256_Final(step_hash.data(), &step_ctx);
+
+    EXPECT_TRUE(memcmp(
+        step_hash.data(),
+        chain_cache.data() + MPC::stateful_chain_cache_offset(5, 7, 1),
+        N) == 0);
 }
 
 TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {

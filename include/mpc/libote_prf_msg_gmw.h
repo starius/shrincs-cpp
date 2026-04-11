@@ -5,6 +5,7 @@
 #include <vector>
 
 #include "constants.h"
+#include "mpc/libote_sha256_gmw.h"
 
 using namespace Parameters;
 

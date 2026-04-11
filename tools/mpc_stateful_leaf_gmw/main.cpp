@@ -1,0 +1,128 @@
+#include <array>
+#include <cstring>
+#include <iostream>
+#include <string>
+#include <stdexcept>
+#include <vector>
+
+#include "mpc/libote_stateful_leaf_gmw.h"
+#include "shrincs.h"
+
+namespace
+{
+    void print_usage()
+    {
+        std::cerr << "Usage:\n";
+        std::cerr << "  mpc_stateful_leaf_gmw [leaf-smoke [q]]\n";
+    }
+
+    int run_leaf_smoke(uint32_t q)
+    {
+        std::array<unsigned char, N> left_share{};
+        std::array<unsigned char, N> right_share{};
+        std::array<unsigned char, N> sk_seed{};
+        std::array<unsigned char, N> pk_seed{};
+
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            sk_seed[i] = static_cast<unsigned char>(0x60 + i);
+            left_share[i] = static_cast<unsigned char>(0x13 + 5 * i);
+            right_share[i] = static_cast<unsigned char>(left_share[i] ^ sk_seed[i]);
+            pk_seed[i] = static_cast<unsigned char>(0x90 + i);
+        }
+
+        MPC::LibOteStatefulLeafGmwMetrics metrics{};
+        auto actual = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
+            left_share,
+            right_share,
+            pk_seed.data(),
+            q,
+            &metrics);
+
+        std::vector<unsigned char> recombined(actual.left_cache.size());
+        for (size_t i = 0; i < recombined.size(); ++i)
+        {
+            recombined[i] = actual.left_cache[i] ^ actual.right_cache[i];
+        }
+
+        std::vector<unsigned char> expected(L * W * N);
+        std::array<unsigned char, 32> adrs{};
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed.data(), N);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+        setLayerAddress(adrs.data(), 0);
+        setTreeAddress(adrs.data(), 0, 0);
+        WOTS_C::wots_chain_cache(sk_seed.data(), hash_ctx, adrs.data(), q, true, expected.data());
+
+        if (recombined != expected)
+        {
+            throw std::runtime_error("gmw stateful leaf cache mismatch");
+        }
+
+        std::vector<unsigned char> expected_endpoints(L * N);
+        for (uint32_t chain = 0; chain < L; ++chain)
+        {
+            std::memcpy(
+                expected_endpoints.data() + chain * N,
+                expected.data() + (chain * W + (W - 1)) * N,
+                N);
+        }
+
+        if (actual.endpoints != expected_endpoints)
+        {
+            throw std::runtime_error("gmw stateful leaf endpoints mismatch");
+        }
+
+        size_t total_triples_used = metrics.start_round.triples_used;
+        for (const auto& step_metrics : metrics.step_rounds)
+        {
+            total_triples_used += step_metrics.triples_used;
+        }
+
+        std::cout << "triple_security=malicious\n";
+        std::cout << "base_ot=MR_KYBER\n";
+        std::cout << "backend=SilentOtTriple_GMW\n";
+        std::cout << "leaf_batch=ok\n";
+        std::cout << "q=" << q << '\n';
+        std::cout << "chain_count=" << L << '\n';
+        std::cout << "chain_steps=" << W << '\n';
+        std::cout << "start_jobs=" << metrics.start_round.job_count << '\n';
+        std::cout << "start_triples_used=" << metrics.start_round.triples_used << '\n';
+        for (size_t i = 0; i < metrics.step_rounds.size(); ++i)
+        {
+            std::cout << "step" << (i + 1) << "_jobs=" << metrics.step_rounds[i].job_count << '\n';
+            std::cout << "step" << (i + 1) << "_triples_used=" << metrics.step_rounds[i].triples_used << '\n';
+        }
+        std::cout << "total_triples_used=" << total_triples_used << '\n';
+        std::cout << "total_ms=" << metrics.total_ms << '\n';
+        return 0;
+    }
+}
+
+int main(int argc, char** argv)
+{
+    try
+    {
+        if (argc == 1 || std::string(argv[1]) == "leaf-smoke")
+        {
+            if (argc != 1 && argc != 2 && argc != 3)
+            {
+                print_usage();
+                return 1;
+            }
+
+            const uint32_t q = (argc == 3) ? static_cast<uint32_t>(std::stoul(argv[2])) : 1u;
+            return run_leaf_smoke(q);
+        }
+
+        print_usage();
+        return 1;
+    }
+    catch (const std::exception& ex)
+    {
+        std::cerr << "mpc_stateful_leaf_gmw failed: " << ex.what() << '\n';
+        return 1;
+    }
+}

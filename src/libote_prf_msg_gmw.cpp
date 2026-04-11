@@ -2,12 +2,14 @@
 
 #include <stdexcept>
 
+#include "mpc/libote_stateful_leaf_gmw.h"
 #include "mpc/prf_msg_layout.h"
 #include "mpc/protocol.h"
 #include "mpc/secure_kernels.h"
 
 #ifdef MPC_ENABLE_LIBOTE_SECURE_KERNELS
 
+#include <algorithm>
 #include <arpa/inet.h>
 #include <chrono>
 #include <cstring>
@@ -42,6 +44,9 @@ namespace
 
     using SharedWord = std::array<BitShare, 32>;
     using SharedState = std::array<SharedWord, 8>;
+    using SharedBlock = std::array<SharedWord, 16>;
+    using PublicBlock = std::array<std::uint32_t, 16>;
+    using PublicMask = std::array<bool, 16>;
 
     constexpr std::uint32_t SHA256_K[64] = {
         0x428a2f98u, 0x71374491u, 0xb5c0fbcfu, 0xe9b5dba5u,
@@ -406,34 +411,38 @@ namespace
         return out;
     }
 
-    std::uint32_t word_from_public_bytes(const std::array<unsigned char, 64>& bytes, std::size_t word_index)
+    std::uint32_t word_from_xored_bytes(
+        const std::array<unsigned char, 64>& left_bytes,
+        const std::array<unsigned char, 64>& right_bytes,
+        std::size_t word_index)
     {
         const std::size_t base = word_index * 4;
         return
-            (static_cast<std::uint32_t>(bytes[base]) << 24) |
-            (static_cast<std::uint32_t>(bytes[base + 1]) << 16) |
-            (static_cast<std::uint32_t>(bytes[base + 2]) << 8) |
-            static_cast<std::uint32_t>(bytes[base + 3]);
+            (static_cast<std::uint32_t>(left_bytes[base] ^ right_bytes[base]) << 24) |
+            (static_cast<std::uint32_t>(left_bytes[base + 1] ^ right_bytes[base + 1]) << 16) |
+            (static_cast<std::uint32_t>(left_bytes[base + 2] ^ right_bytes[base + 2]) << 8) |
+            static_cast<std::uint32_t>(left_bytes[base + 3] ^ right_bytes[base + 3]);
     }
 
-    SharedState sha256_compress_block(
+    SharedState sha256_compress_mixed_block(
         const SharedState& initial_state,
-        const std::array<SharedWord, 16>& secret_schedule_prefix,
-        const std::array<std::uint32_t, 16>& public_schedule_prefix,
+        const SharedBlock& shared_schedule_prefix,
+        const PublicBlock& public_schedule_prefix,
+        const PublicMask& public_schedule_mask,
         TriplePool& pool)
     {
         std::array<SharedWord, 64> schedule{};
 
         for (std::size_t i = 0; i < 16; ++i)
         {
-            if (i < 4)
-            {
-                schedule[i] = secret_schedule_prefix[i];
-            }
-            else
+            if (public_schedule_mask[i])
             {
                 schedule[i] = make_public_word(public_schedule_prefix[i]);
             }
+            else
+            {
+                schedule[i] = shared_schedule_prefix[i];
+            }
         }
 
         for (std::size_t i = 16; i < 64; ++i)
@@ -484,76 +493,37 @@ namespace
         return out;
     }
 
-    SharedState sha256_compress_public_block(
-        const SharedState& initial_state,
-        const std::array<std::uint32_t, 16>& block_words,
-        TriplePool& pool)
+    LibOteSha256DigestShares share_digest(const SharedState& state)
     {
-        std::array<SharedWord, 64> schedule{};
-        for (std::size_t i = 0; i < 16; ++i)
-        {
-            schedule[i] = make_public_word(block_words[i]);
-        }
-        for (std::size_t i = 16; i < 64; ++i)
-        {
-            auto word = add_word(small_sigma1(schedule[i - 2]), schedule[i - 7], pool);
-            word = add_word(word, small_sigma0(schedule[i - 15]), pool);
-            word = add_word(word, schedule[i - 16], pool);
-            schedule[i] = word;
-        }
-
-        auto a = initial_state[0];
-        auto b = initial_state[1];
-        auto c = initial_state[2];
-        auto d = initial_state[3];
-        auto e = initial_state[4];
-        auto f = initial_state[5];
-        auto g = initial_state[6];
-        auto h = initial_state[7];
-
-        for (std::size_t i = 0; i < 64; ++i)
-        {
-            auto t1 = add_word(h, big_sigma1(e), pool);
-            t1 = add_word(t1, ch_word(e, f, g, pool), pool);
-            t1 = add_public_word(t1, SHA256_K[i], pool);
-            t1 = add_word(t1, schedule[i], pool);
-
-            auto t2 = add_word(big_sigma0(a), maj_word(a, b, c, pool), pool);
-
-            h = g;
-            g = f;
-            f = e;
-            e = add_word(d, t1, pool);
-            d = c;
-            c = b;
-            b = a;
-            a = add_word(t1, t2, pool);
-        }
-
-        SharedState out{};
-        out[0] = add_word(initial_state[0], a, pool);
-        out[1] = add_word(initial_state[1], b, pool);
-        out[2] = add_word(initial_state[2], c, pool);
-        out[3] = add_word(initial_state[3], d, pool);
-        out[4] = add_word(initial_state[4], e, pool);
-        out[5] = add_word(initial_state[5], f, pool);
-        out[6] = add_word(initial_state[6], g, pool);
-        out[7] = add_word(initial_state[7], h, pool);
-        return out;
-    }
-
-    std::array<unsigned char, 32> reveal_digest(const SharedState& state)
-    {
-        std::array<unsigned char, 32> out{};
+        LibOteSha256DigestShares shares{};
         for (std::size_t i = 0; i < 8; ++i)
         {
-            const auto word = reveal_word(state[i]);
-            out[i * 4] = static_cast<unsigned char>((word >> 24) & 0xffu);
-            out[i * 4 + 1] = static_cast<unsigned char>((word >> 16) & 0xffu);
-            out[i * 4 + 2] = static_cast<unsigned char>((word >> 8) & 0xffu);
-            out[i * 4 + 3] = static_cast<unsigned char>(word & 0xffu);
+            std::uint32_t left_word = 0;
+            std::uint32_t right_word = 0;
+            for (std::size_t bit = 0; bit < 32; ++bit)
+            {
+                if (state[i][bit].left)
+                {
+                    left_word |= (1u << bit);
+                }
+                if (state[i][bit].right)
+                {
+                    right_word |= (1u << bit);
+                }
+            }
+
+            shares.left[i * 4] = static_cast<unsigned char>((left_word >> 24) & 0xffu);
+            shares.left[i * 4 + 1] = static_cast<unsigned char>((left_word >> 16) & 0xffu);
+            shares.left[i * 4 + 2] = static_cast<unsigned char>((left_word >> 8) & 0xffu);
+            shares.left[i * 4 + 3] = static_cast<unsigned char>(left_word & 0xffu);
+
+            shares.right[i * 4] = static_cast<unsigned char>((right_word >> 24) & 0xffu);
+            shares.right[i * 4 + 1] = static_cast<unsigned char>((right_word >> 16) & 0xffu);
+            shares.right[i * 4 + 2] = static_cast<unsigned char>((right_word >> 8) & 0xffu);
+            shares.right[i * 4 + 3] = static_cast<unsigned char>(right_word & 0xffu);
         }
-        return out;
+
+        return shares;
     }
 
     void self_test_boolean_adder(TriplePool& pool)
@@ -581,7 +551,52 @@ namespace
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override
             {
-                return m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
+                auto public_material = m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
+                auto combined = combine_dealerless_seed_shares(lhs, rhs);
+                auto leaf_result = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
+                    lhs.seed_share,
+                    rhs.seed_share,
+                    combined.pk_seed.data(),
+                    1,
+                    nullptr);
+
+                const size_t base_offset = MPC::stateful_chain_cache_offset(1, 0, 0);
+                std::vector<unsigned char> reference_q1(leaf_result.left_cache.size());
+                for (size_t i = 0; i < reference_q1.size(); ++i)
+                {
+                    reference_q1[i] = share0[base_offset + i] ^ share1[base_offset + i];
+                }
+
+                std::vector<unsigned char> recombined_q1(leaf_result.left_cache.size());
+                for (size_t i = 0; i < recombined_q1.size(); ++i)
+                {
+                    recombined_q1[i] = leaf_result.left_cache[i] ^ leaf_result.right_cache[i];
+                }
+
+                if (recombined_q1 != reference_q1)
+                {
+                    throw std::runtime_error("libOTe stateful leaf backend mismatch for q=1");
+                }
+
+                const size_t endpoint_offset = MPC::stateful_endpoint_offset(1, 0);
+                if (!std::equal(
+                        leaf_result.endpoints.begin(),
+                        leaf_result.endpoints.end(),
+                        public_material.stateful_endpoints.begin() + endpoint_offset))
+                {
+                    throw std::runtime_error("libOTe stateful leaf endpoints mismatch for q=1");
+                }
+
+                std::copy(
+                    leaf_result.left_cache.begin(),
+                    leaf_result.left_cache.end(),
+                    share0.begin() + base_offset);
+                std::copy(
+                    leaf_result.right_cache.begin(),
+                    leaf_result.right_cache.end(),
+                    share1.begin() + base_offset);
+
+                return public_material;
             }
 
             std::array<unsigned char, R_LEN> secure_prf_msg(
@@ -605,34 +620,23 @@ namespace MPC
         return true;
     }
 
-    std::array<unsigned char, R_LEN> libote_secure_prf_msg_gmw(
-        const std::array<unsigned char, N>& lhs_prf_share,
-        const std::array<unsigned char, N>& rhs_prf_share,
-        const unsigned char* pk_seed,
-        const std::vector<unsigned char>& message,
-        LibOtePrfMsgGmwMetrics* metrics)
+    std::vector<LibOteSha256DigestShares> libote_secure_sha256_two_block_batch_gmw(
+        const std::vector<LibOteSha256TwoBlockJob>& jobs,
+        LibOteSha256GmwBatchMetrics* metrics)
     {
-        constexpr std::size_t kTripleBudget = 100000;
+        constexpr std::size_t kTripleBudgetPerJob = 110000;
+
+        if (jobs.empty())
+        {
+            if (metrics != nullptr)
+            {
+                *metrics = LibOteSha256GmwBatchMetrics{};
+            }
+            return {};
+        }
 
         const auto total_start = std::chrono::steady_clock::now();
-        const auto layout = build_stateful_prf_msg_layout(pk_seed, message);
-
-        std::array<unsigned char, 64> block0_left{};
-        std::array<unsigned char, 64> block0_right{};
-        std::memcpy(block0_left.data(), lhs_prf_share.data(), lhs_prf_share.size());
-        std::memcpy(block0_right.data(), rhs_prf_share.data(), rhs_prf_share.size());
-        std::memcpy(block0_left.data() + N, layout.block0_template.data() + N, 48);
-
-        std::array<SharedWord, 16> block0_words{};
-        std::array<std::uint32_t, 16> block0_public_words{};
-        std::array<std::uint32_t, 16> block1_words{};
-
-        for (std::size_t i = 0; i < 16; ++i)
-        {
-            block0_words[i] = word_from_shared_bytes(block0_left, block0_right, i);
-            block0_public_words[i] = word_from_public_bytes(block0_left, i);
-            block1_words[i] = word_from_public_bytes(layout.block1, i);
-        }
+        const std::size_t triple_budget = kTripleBudgetPerJob * jobs.size();
 
         SharedState initial_state{};
         for (std::size_t i = 0; i < 8; ++i)
@@ -641,25 +645,103 @@ namespace MPC
         }
 
         const auto triple_start = std::chrono::steady_clock::now();
-        auto triples = generate_malicious_triples(kTripleBudget);
+        auto triples = generate_malicious_triples(triple_budget);
         TriplePool pool(std::move(triples));
         const auto triple_end = std::chrono::steady_clock::now();
 
         self_test_boolean_adder(pool);
 
         const auto circuit_start = std::chrono::steady_clock::now();
-        auto after_block0 = sha256_compress_block(initial_state, block0_words, block0_public_words, pool);
-        auto final_state = sha256_compress_public_block(after_block0, block1_words, pool);
-        const auto actual = reveal_digest(final_state);
+        std::vector<LibOteSha256DigestShares> outputs;
+        outputs.reserve(jobs.size());
+
+        for (const auto& job : jobs)
+        {
+            SharedBlock block0_shared_words{};
+            SharedBlock block1_shared_words{};
+            PublicBlock block0_public_words{};
+            PublicBlock block1_public_words{};
+
+            for (std::size_t i = 0; i < 16; ++i)
+            {
+                block0_shared_words[i] = word_from_shared_bytes(job.block0_left, job.block0_right, i);
+                block1_shared_words[i] = word_from_shared_bytes(job.block1_left, job.block1_right, i);
+                block0_public_words[i] = word_from_xored_bytes(job.block0_left, job.block0_right, i);
+                block1_public_words[i] = word_from_xored_bytes(job.block1_left, job.block1_right, i);
+            }
+
+            auto after_block0 = sha256_compress_mixed_block(
+                initial_state,
+                block0_shared_words,
+                block0_public_words,
+                job.block0_public_words,
+                pool);
+            auto final_state = sha256_compress_mixed_block(
+                after_block0,
+                block1_shared_words,
+                block1_public_words,
+                job.block1_public_words,
+                pool);
+
+            outputs.push_back(share_digest(final_state));
+        }
         const auto circuit_end = std::chrono::steady_clock::now();
 
         if (metrics != nullptr)
         {
+            metrics->job_count = jobs.size();
             metrics->triples_used = pool.used();
             metrics->triples_budget = pool.available();
             metrics->triple_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(triple_end - triple_start).count();
             metrics->circuit_eval_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - circuit_start).count();
             metrics->total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - total_start).count();
+        }
+
+        return outputs;
+    }
+
+    std::array<unsigned char, R_LEN> libote_secure_prf_msg_gmw(
+        const std::array<unsigned char, N>& lhs_prf_share,
+        const std::array<unsigned char, N>& rhs_prf_share,
+        const unsigned char* pk_seed,
+        const std::vector<unsigned char>& message,
+        LibOtePrfMsgGmwMetrics* metrics)
+    {
+        const auto layout = build_stateful_prf_msg_layout(pk_seed, message);
+
+        LibOteSha256TwoBlockJob job{};
+        std::memcpy(job.block0_left.data(), lhs_prf_share.data(), lhs_prf_share.size());
+        std::memcpy(job.block0_right.data(), rhs_prf_share.data(), rhs_prf_share.size());
+        std::memcpy(job.block0_left.data() + N, layout.block0_template.data() + N, 48);
+        std::memcpy(job.block1_left.data(), layout.block1.data(), layout.block1.size());
+
+        job.block0_public_words.fill(true);
+        for (std::size_t i = 0; i < 4; ++i)
+        {
+            job.block0_public_words[i] = false;
+        }
+        job.block1_public_words.fill(true);
+
+        LibOteSha256GmwBatchMetrics batch_metrics{};
+        auto outputs = libote_secure_sha256_two_block_batch_gmw({job}, &batch_metrics);
+        if (outputs.size() != 1)
+        {
+            throw std::runtime_error("unexpected prf_msg batch result size");
+        }
+
+        std::array<unsigned char, R_LEN> actual{};
+        for (std::size_t i = 0; i < actual.size(); ++i)
+        {
+            actual[i] = outputs[0].left[i] ^ outputs[0].right[i];
+        }
+
+        if (metrics != nullptr)
+        {
+            metrics->triples_used = batch_metrics.triples_used;
+            metrics->triples_budget = batch_metrics.triples_budget;
+            metrics->triple_generation_ms = batch_metrics.triple_generation_ms;
+            metrics->circuit_eval_ms = batch_metrics.circuit_eval_ms;
+            metrics->total_ms = batch_metrics.total_ms;
         }
 
         return actual;
@@ -678,6 +760,13 @@ namespace MPC
     bool libote_prf_msg_gmw_available()
     {
         return false;
+    }
+
+    std::vector<LibOteSha256DigestShares> libote_secure_sha256_two_block_batch_gmw(
+        const std::vector<LibOteSha256TwoBlockJob>&,
+        LibOteSha256GmwBatchMetrics*)
+    {
+        throw std::runtime_error("libOTe SHA-256 batch backend is not enabled in this build");
     }
 
     std::array<unsigned char, R_LEN> libote_secure_prf_msg_gmw(
