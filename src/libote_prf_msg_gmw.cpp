@@ -984,7 +984,11 @@ namespace MPC
         const std::vector<LibOteSha256TwoBlockJob>& jobs,
         LibOteSha256GmwBatchMetrics* metrics)
     {
-        constexpr std::size_t kTripleBudgetPerJob = 110000;
+        // The current two-block SHA-256 GMW circuit consumes 93,184 Beaver
+        // triples per job, plus 64 triples for the adder self-test that runs
+        // once per batch.
+        constexpr std::size_t kTripleBudgetSelfTest = 64;
+        constexpr std::size_t kTripleBudgetPerJob = 93184;
 
         if (jobs.empty())
         {
@@ -996,7 +1000,8 @@ namespace MPC
         }
 
         const auto total_start = std::chrono::steady_clock::now();
-        const std::size_t triple_budget = kTripleBudgetPerJob * jobs.size();
+        const std::size_t triple_budget =
+            kTripleBudgetSelfTest + (kTripleBudgetPerJob * jobs.size());
 
         SharedState initial_state{};
         for (std::size_t i = 0; i < 8; ++i)
