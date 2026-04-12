@@ -31,6 +31,9 @@ namespace MPC
         std::size_t base_ot_network_bytes = 0;
         std::size_t triple_ot_network_bytes = 0;
         std::size_t total_network_bytes = 0;
+        long long base_ot_ms = 0;
+        long long triple_ot_expand_ms = 0;
+        long long triple_materialize_ms = 0;
         long long triple_generation_ms = 0;
         long long circuit_eval_ms = 0;
         long long total_ms = 0;

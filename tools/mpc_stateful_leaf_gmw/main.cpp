@@ -103,12 +103,22 @@ namespace
         size_t total_base_ot_network_bytes = 0;
         size_t total_triple_ot_network_bytes = 0;
         size_t total_network_bytes = 0;
+        long long total_base_ot_ms = 0;
+        long long total_triple_ot_expand_ms = 0;
+        long long total_triple_materialize_ms = 0;
+        long long total_triple_generation_ms = 0;
+        long long total_circuit_eval_ms = 0;
         for (const auto& step_metrics : metrics.step_rounds)
         {
             total_triples_used += step_metrics.triples_used;
             total_base_ot_network_bytes += step_metrics.base_ot_network_bytes;
             total_triple_ot_network_bytes += step_metrics.triple_ot_network_bytes;
             total_network_bytes += step_metrics.total_network_bytes;
+            total_base_ot_ms += step_metrics.base_ot_ms;
+            total_triple_ot_expand_ms += step_metrics.triple_ot_expand_ms;
+            total_triple_materialize_ms += step_metrics.triple_materialize_ms;
+            total_triple_generation_ms += step_metrics.triple_generation_ms;
+            total_circuit_eval_ms += step_metrics.circuit_eval_ms;
         }
 
         std::cout << "triple_security=malicious\n";
@@ -122,8 +132,23 @@ namespace
         {
             std::cout << "step" << (i + 1) << "_jobs=" << metrics.step_rounds[i].job_count << '\n';
             std::cout << "step" << (i + 1) << "_triples_used=" << metrics.step_rounds[i].triples_used << '\n';
+            std::cout << "step" << (i + 1) << "_base_ot_ms=" << metrics.step_rounds[i].base_ot_ms << '\n';
+            std::cout << "step" << (i + 1) << "_triple_ot_expand_ms="
+                      << metrics.step_rounds[i].triple_ot_expand_ms << '\n';
+            std::cout << "step" << (i + 1) << "_triple_materialize_ms="
+                      << metrics.step_rounds[i].triple_materialize_ms << '\n';
+            std::cout << "step" << (i + 1) << "_triple_generation_ms="
+                      << metrics.step_rounds[i].triple_generation_ms << '\n';
+            std::cout << "step" << (i + 1) << "_circuit_eval_ms="
+                      << metrics.step_rounds[i].circuit_eval_ms << '\n';
+            std::cout << "step" << (i + 1) << "_total_ms=" << metrics.step_rounds[i].total_ms << '\n';
         }
         std::cout << "total_triples_used=" << total_triples_used << '\n';
+        std::cout << "base_ot_ms=" << total_base_ot_ms << '\n';
+        std::cout << "triple_ot_expand_ms=" << total_triple_ot_expand_ms << '\n';
+        std::cout << "triple_materialize_ms=" << total_triple_materialize_ms << '\n';
+        std::cout << "triple_generation_ms=" << total_triple_generation_ms << '\n';
+        std::cout << "circuit_eval_ms=" << total_circuit_eval_ms << '\n';
         std::cout << "base_ot_network_bytes=" << total_base_ot_network_bytes << '\n';
         std::cout << "triple_ot_network_bytes=" << total_triple_ot_network_bytes << '\n';
         std::cout << "total_network_bytes=" << total_network_bytes << '\n';

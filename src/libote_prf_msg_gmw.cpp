@@ -161,6 +161,9 @@ namespace
         std::size_t base_ot_network_bytes = 0;
         std::size_t triple_ot_network_bytes = 0;
         std::size_t total_network_bytes = 0;
+        long long base_ot_ms = 0;
+        long long triple_ot_expand_ms = 0;
+        long long triple_materialize_ms = 0;
     };
 
     block random_prng_seed()
@@ -202,12 +205,16 @@ namespace
         std::vector<std::array<block, 2>> base_send(base_count1.mSendCount);
         std::vector<block> base_recv(receiver_choices.size());
 
+        const auto base_ot_start = std::chrono::steady_clock::now();
         auto base_socket = coproto::LocalAsyncSocket::makePair();
         run_pair(
             base_sender.send(base_send, prng1, base_socket[0]),
             base_receiver.receive(receiver_choices, base_recv, prng0, base_socket[1]));
+        const auto base_ot_end = std::chrono::steady_clock::now();
         result.base_ot_network_bytes = static_cast<std::size_t>(
             base_socket[0].bytesSent() + base_socket[1].bytesSent());
+        result.base_ot_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            base_ot_end - base_ot_start).count();
 
         triples[0].setBaseOts(base_send, base_recv);
         triples[1].setBaseOts(base_send, base_recv);
@@ -217,14 +224,19 @@ namespace
         std::vector<block> a0(blocks), b0(blocks), c0(blocks);
         std::vector<block> a1(blocks), b1(blocks), c1(blocks);
 
+        const auto triple_expand_start = std::chrono::steady_clock::now();
         auto socket = coproto::LocalAsyncSocket::makePair();
         run_pair(
             triples[0].expand(a0, b0, c0, prng0, socket[0]),
             triples[1].expand(a1, b1, c1, prng1, socket[1]));
+        const auto triple_expand_end = std::chrono::steady_clock::now();
         result.triple_ot_network_bytes = static_cast<std::size_t>(
             socket[0].bytesSent() + socket[1].bytesSent());
         result.total_network_bytes = result.base_ot_network_bytes + result.triple_ot_network_bytes;
+        result.triple_ot_expand_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            triple_expand_end - triple_expand_start).count();
 
+        const auto materialize_start = std::chrono::steady_clock::now();
         result.triples.resize(triple_count);
         for (std::size_t i = 0; i < triple_count; ++i)
         {
@@ -253,6 +265,9 @@ namespace
                 throw std::runtime_error("generated triple failed local correlation check");
             }
         }
+        const auto materialize_end = std::chrono::steady_clock::now();
+        result.triple_materialize_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+            materialize_end - materialize_start).count();
 
         return result;
     }
@@ -732,7 +747,9 @@ namespace
                 std::array<unsigned char, N> clear_value{};
                 for (uint32_t i = 0; i < N; ++i)
                 {
-                    clear_value[i] = leaf_result.left_cache[local_offset + i] ^ leaf_result.right_cache[local_offset + i];
+                    clear_value[i] =
+                        leaf_result.left_cache[local_offset + i] ^
+                        leaf_result.right_cache[local_offset + i];
                 }
 
                 const auto digest = MPC::sha3_256_digest(clear_value.data(), clear_value.size());
@@ -1038,9 +1055,18 @@ namespace MPC
             metrics->base_ot_network_bytes = triple_generation.base_ot_network_bytes;
             metrics->triple_ot_network_bytes = triple_generation.triple_ot_network_bytes;
             metrics->total_network_bytes = triple_generation.total_network_bytes;
-            metrics->triple_generation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(triple_end - triple_start).count();
-            metrics->circuit_eval_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - circuit_start).count();
-            metrics->total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(circuit_end - total_start).count();
+            metrics->base_ot_ms = triple_generation.base_ot_ms;
+            metrics->triple_ot_expand_ms = triple_generation.triple_ot_expand_ms;
+            metrics->triple_materialize_ms = triple_generation.triple_materialize_ms;
+            metrics->triple_generation_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    triple_end - triple_start).count();
+            metrics->circuit_eval_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    circuit_end - circuit_start).count();
+            metrics->total_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    circuit_end - total_start).count();
         }
 
         return outputs;
@@ -1088,6 +1114,9 @@ namespace MPC
             metrics->base_ot_network_bytes = batch_metrics.base_ot_network_bytes;
             metrics->triple_ot_network_bytes = batch_metrics.triple_ot_network_bytes;
             metrics->total_network_bytes = batch_metrics.total_network_bytes;
+            metrics->base_ot_ms = batch_metrics.base_ot_ms;
+            metrics->triple_ot_expand_ms = batch_metrics.triple_ot_expand_ms;
+            metrics->triple_materialize_ms = batch_metrics.triple_materialize_ms;
             metrics->triple_generation_ms = batch_metrics.triple_generation_ms;
             metrics->circuit_eval_ms = batch_metrics.circuit_eval_ms;
             metrics->total_ms = batch_metrics.total_ms;

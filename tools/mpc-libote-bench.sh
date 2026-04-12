@@ -64,12 +64,18 @@ echo "setup_threads=${SETUP_THREADS}"
 echo '== prf_msg =='
 PRF_COLD_OUT="$("${PRF_BIN}" prf-smoke)"
 PRF_COLD_TOTAL="$(extract_metric "${PRF_COLD_OUT}" 'total_ms')"
+PRF_COLD_BASE_OT_MS="$(extract_metric "${PRF_COLD_OUT}" 'base_ot_ms')"
+PRF_COLD_TRIPLE_EXPAND_MS="$(extract_metric "${PRF_COLD_OUT}" 'triple_ot_expand_ms')"
+PRF_COLD_TRIPLE_MATERIALIZE_MS="$(extract_metric "${PRF_COLD_OUT}" 'triple_materialize_ms')"
 PRF_COLD_TRIPLE="$(extract_metric "${PRF_COLD_OUT}" 'triple_generation_ms')"
 PRF_COLD_CIRCUIT="$(extract_metric "${PRF_COLD_OUT}" 'circuit_eval_ms')"
 PRF_COLD_BASE_BYTES="$(extract_metric "${PRF_COLD_OUT}" 'base_ot_network_bytes')"
 PRF_COLD_TRIPLE_BYTES="$(extract_metric "${PRF_COLD_OUT}" 'triple_ot_network_bytes')"
 PRF_COLD_TOTAL_BYTES="$(extract_metric "${PRF_COLD_OUT}" 'total_network_bytes')"
 echo "cold_total_ms=${PRF_COLD_TOTAL}"
+echo "cold_base_ot_ms=${PRF_COLD_BASE_OT_MS}"
+echo "cold_triple_ot_expand_ms=${PRF_COLD_TRIPLE_EXPAND_MS}"
+echo "cold_triple_materialize_ms=${PRF_COLD_TRIPLE_MATERIALIZE_MS}"
 echo "cold_triple_generation_ms=${PRF_COLD_TRIPLE}"
 echo "cold_circuit_eval_ms=${PRF_COLD_CIRCUIT}"
 echo "cold_base_ot_network_bytes=${PRF_COLD_BASE_BYTES}"
@@ -77,6 +83,9 @@ echo "cold_triple_ot_network_bytes=${PRF_COLD_TRIPLE_BYTES}"
 echo "cold_total_network_bytes=${PRF_COLD_TOTAL_BYTES}"
 
 PRF_SUM=0
+PRF_BASE_OT_MS_SUM=0
+PRF_TRIPLE_EXPAND_MS_SUM=0
+PRF_TRIPLE_MATERIALIZE_MS_SUM=0
 PRF_TRIPLE_SUM=0
 PRF_CIRCUIT_SUM=0
 PRF_BASE_BYTES_SUM=0
@@ -87,12 +96,18 @@ PRF_MAX=0
 for i in $(seq 1 "${ITERS}"); do
   OUT="$("${PRF_BIN}" prf-smoke)"
   TOTAL="$(extract_metric "${OUT}" 'total_ms')"
+  BASE_OT_MS="$(extract_metric "${OUT}" 'base_ot_ms')"
+  TRIPLE_EXPAND_MS="$(extract_metric "${OUT}" 'triple_ot_expand_ms')"
+  TRIPLE_MATERIALIZE_MS="$(extract_metric "${OUT}" 'triple_materialize_ms')"
   TRIPLE="$(extract_metric "${OUT}" 'triple_generation_ms')"
   CIRCUIT="$(extract_metric "${OUT}" 'circuit_eval_ms')"
   BASE_BYTES="$(extract_metric "${OUT}" 'base_ot_network_bytes')"
   TRIPLE_BYTES="$(extract_metric "${OUT}" 'triple_ot_network_bytes')"
   TOTAL_BYTES="$(extract_metric "${OUT}" 'total_network_bytes')"
   PRF_SUM=$((PRF_SUM + TOTAL))
+  PRF_BASE_OT_MS_SUM=$((PRF_BASE_OT_MS_SUM + BASE_OT_MS))
+  PRF_TRIPLE_EXPAND_MS_SUM=$((PRF_TRIPLE_EXPAND_MS_SUM + TRIPLE_EXPAND_MS))
+  PRF_TRIPLE_MATERIALIZE_MS_SUM=$((PRF_TRIPLE_MATERIALIZE_MS_SUM + TRIPLE_MATERIALIZE_MS))
   PRF_TRIPLE_SUM=$((PRF_TRIPLE_SUM + TRIPLE))
   PRF_CIRCUIT_SUM=$((PRF_CIRCUIT_SUM + CIRCUIT))
   PRF_BASE_BYTES_SUM=$((PRF_BASE_BYTES_SUM + BASE_BYTES))
@@ -104,13 +119,20 @@ for i in $(seq 1 "${ITERS}"); do
   if [[ ${TOTAL} -gt ${PRF_MAX} ]]; then
     PRF_MAX=${TOTAL}
   fi
-  echo "warm_run=${i} total_ms=${TOTAL} triple_generation_ms=${TRIPLE} circuit_eval_ms=${CIRCUIT} total_network_bytes=${TOTAL_BYTES}"
+  printf '%s total_ms=%s base_ot_ms=%s triple_ot_expand_ms=%s ' \
+    "warm_run=${i}" "${TOTAL}" "${BASE_OT_MS}" "${TRIPLE_EXPAND_MS}"
+  printf '%s triple_generation_ms=%s circuit_eval_ms=%s ' \
+    "triple_materialize_ms=${TRIPLE_MATERIALIZE_MS}" "${TRIPLE}" "${CIRCUIT}"
+  printf '%s\n' "total_network_bytes=${TOTAL_BYTES}"
 done
 PRF_WARM_AVG_TOTAL_MS=$((PRF_SUM / ITERS))
 PRF_WARM_AVG_TOTAL_BYTES=$((PRF_TOTAL_BYTES_SUM / ITERS))
 echo "warm_avg_total_ms=${PRF_WARM_AVG_TOTAL_MS}"
 echo "warm_min_total_ms=${PRF_MIN}"
 echo "warm_max_total_ms=${PRF_MAX}"
+echo "warm_avg_base_ot_ms=$((PRF_BASE_OT_MS_SUM / ITERS))"
+echo "warm_avg_triple_ot_expand_ms=$((PRF_TRIPLE_EXPAND_MS_SUM / ITERS))"
+echo "warm_avg_triple_materialize_ms=$((PRF_TRIPLE_MATERIALIZE_MS_SUM / ITERS))"
 echo "warm_avg_triple_generation_ms=$((PRF_TRIPLE_SUM / ITERS))"
 echo "warm_avg_circuit_eval_ms=$((PRF_CIRCUIT_SUM / ITERS))"
 echo "warm_avg_base_ot_network_bytes=$((PRF_BASE_BYTES_SUM / ITERS))"
@@ -122,15 +144,30 @@ LEAF_Q=1
 echo "leaf_q=${LEAF_Q}"
 LEAF_COLD_OUT="$("${LEAF_BIN}" leaf-smoke "${LEAF_Q}")"
 LEAF_COLD_TOTAL="$(extract_metric "${LEAF_COLD_OUT}" 'total_ms')"
+LEAF_COLD_BASE_OT_MS="$(extract_metric "${LEAF_COLD_OUT}" 'base_ot_ms')"
+LEAF_COLD_TRIPLE_EXPAND_MS="$(extract_metric "${LEAF_COLD_OUT}" 'triple_ot_expand_ms')"
+LEAF_COLD_TRIPLE_MATERIALIZE_MS="$(extract_metric "${LEAF_COLD_OUT}" 'triple_materialize_ms')"
+LEAF_COLD_TRIPLE_GENERATION_MS="$(extract_metric "${LEAF_COLD_OUT}" 'triple_generation_ms')"
+LEAF_COLD_CIRCUIT_MS="$(extract_metric "${LEAF_COLD_OUT}" 'circuit_eval_ms')"
 LEAF_COLD_TOTAL_BYTES="$(extract_metric "${LEAF_COLD_OUT}" 'total_network_bytes')"
 LEAF_COLD_BASE_BYTES="$(extract_metric "${LEAF_COLD_OUT}" 'base_ot_network_bytes')"
 LEAF_COLD_TRIPLE_BYTES="$(extract_metric "${LEAF_COLD_OUT}" 'triple_ot_network_bytes')"
 echo "cold_total_ms=${LEAF_COLD_TOTAL}"
+echo "cold_base_ot_ms=${LEAF_COLD_BASE_OT_MS}"
+echo "cold_triple_ot_expand_ms=${LEAF_COLD_TRIPLE_EXPAND_MS}"
+echo "cold_triple_materialize_ms=${LEAF_COLD_TRIPLE_MATERIALIZE_MS}"
+echo "cold_triple_generation_ms=${LEAF_COLD_TRIPLE_GENERATION_MS}"
+echo "cold_circuit_eval_ms=${LEAF_COLD_CIRCUIT_MS}"
 echo "cold_base_ot_network_bytes=${LEAF_COLD_BASE_BYTES}"
 echo "cold_triple_ot_network_bytes=${LEAF_COLD_TRIPLE_BYTES}"
 echo "cold_total_network_bytes=${LEAF_COLD_TOTAL_BYTES}"
 
 LEAF_SUM=0
+LEAF_BASE_OT_MS_SUM=0
+LEAF_TRIPLE_EXPAND_MS_SUM=0
+LEAF_TRIPLE_MATERIALIZE_MS_SUM=0
+LEAF_TRIPLE_GENERATION_MS_SUM=0
+LEAF_CIRCUIT_MS_SUM=0
 LEAF_BASE_BYTES_SUM=0
 LEAF_TRIPLE_BYTES_SUM=0
 LEAF_TOTAL_BYTES_SUM=0
@@ -139,10 +176,20 @@ LEAF_MAX=0
 for i in $(seq 1 "${ITERS}"); do
   OUT="$("${LEAF_BIN}" leaf-smoke "${LEAF_Q}")"
   TOTAL="$(extract_metric "${OUT}" 'total_ms')"
+  BASE_OT_MS="$(extract_metric "${OUT}" 'base_ot_ms')"
+  TRIPLE_EXPAND_MS="$(extract_metric "${OUT}" 'triple_ot_expand_ms')"
+  TRIPLE_MATERIALIZE_MS="$(extract_metric "${OUT}" 'triple_materialize_ms')"
+  TRIPLE_GENERATION_MS="$(extract_metric "${OUT}" 'triple_generation_ms')"
+  CIRCUIT_MS="$(extract_metric "${OUT}" 'circuit_eval_ms')"
   BASE_BYTES="$(extract_metric "${OUT}" 'base_ot_network_bytes')"
   TRIPLE_BYTES="$(extract_metric "${OUT}" 'triple_ot_network_bytes')"
   TOTAL_BYTES="$(extract_metric "${OUT}" 'total_network_bytes')"
   LEAF_SUM=$((LEAF_SUM + TOTAL))
+  LEAF_BASE_OT_MS_SUM=$((LEAF_BASE_OT_MS_SUM + BASE_OT_MS))
+  LEAF_TRIPLE_EXPAND_MS_SUM=$((LEAF_TRIPLE_EXPAND_MS_SUM + TRIPLE_EXPAND_MS))
+  LEAF_TRIPLE_MATERIALIZE_MS_SUM=$((LEAF_TRIPLE_MATERIALIZE_MS_SUM + TRIPLE_MATERIALIZE_MS))
+  LEAF_TRIPLE_GENERATION_MS_SUM=$((LEAF_TRIPLE_GENERATION_MS_SUM + TRIPLE_GENERATION_MS))
+  LEAF_CIRCUIT_MS_SUM=$((LEAF_CIRCUIT_MS_SUM + CIRCUIT_MS))
   LEAF_BASE_BYTES_SUM=$((LEAF_BASE_BYTES_SUM + BASE_BYTES))
   LEAF_TRIPLE_BYTES_SUM=$((LEAF_TRIPLE_BYTES_SUM + TRIPLE_BYTES))
   LEAF_TOTAL_BYTES_SUM=$((LEAF_TOTAL_BYTES_SUM + TOTAL_BYTES))
@@ -152,13 +199,23 @@ for i in $(seq 1 "${ITERS}"); do
   if [[ ${TOTAL} -gt ${LEAF_MAX} ]]; then
     LEAF_MAX=${TOTAL}
   fi
-  echo "warm_run=${i} total_ms=${TOTAL} total_network_bytes=${TOTAL_BYTES}"
+  printf '%s total_ms=%s base_ot_ms=%s triple_ot_expand_ms=%s ' \
+    "warm_run=${i}" "${TOTAL}" "${BASE_OT_MS}" "${TRIPLE_EXPAND_MS}"
+  printf '%s triple_generation_ms=%s circuit_eval_ms=%s ' \
+    "triple_materialize_ms=${TRIPLE_MATERIALIZE_MS}" \
+    "${TRIPLE_GENERATION_MS}" "${CIRCUIT_MS}"
+  printf '%s\n' "total_network_bytes=${TOTAL_BYTES}"
 done
 LEAF_WARM_AVG_TOTAL_MS=$((LEAF_SUM / ITERS))
 LEAF_WARM_AVG_TOTAL_BYTES=$((LEAF_TOTAL_BYTES_SUM / ITERS))
 echo "warm_avg_total_ms=${LEAF_WARM_AVG_TOTAL_MS}"
 echo "warm_min_total_ms=${LEAF_MIN}"
 echo "warm_max_total_ms=${LEAF_MAX}"
+echo "warm_avg_base_ot_ms=$((LEAF_BASE_OT_MS_SUM / ITERS))"
+echo "warm_avg_triple_ot_expand_ms=$((LEAF_TRIPLE_EXPAND_MS_SUM / ITERS))"
+echo "warm_avg_triple_materialize_ms=$((LEAF_TRIPLE_MATERIALIZE_MS_SUM / ITERS))"
+echo "warm_avg_triple_generation_ms=$((LEAF_TRIPLE_GENERATION_MS_SUM / ITERS))"
+echo "warm_avg_circuit_eval_ms=$((LEAF_CIRCUIT_MS_SUM / ITERS))"
 echo "warm_avg_base_ot_network_bytes=$((LEAF_BASE_BYTES_SUM / ITERS))"
 echo "warm_avg_triple_ot_network_bytes=$((LEAF_TRIPLE_BYTES_SUM / ITERS))"
 echo "warm_avg_total_network_bytes=${LEAF_WARM_AVG_TOTAL_BYTES}"
