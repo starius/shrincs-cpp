@@ -23,7 +23,7 @@ namespace MPC
         long long sample_secret_shares_ms = 0;
         long long commitment_check_ms = 0;
         long long stateful_wots_ms = 0;
-        long long top_stateless_wots_ms = 0;
+        long long public_sl_ms = 0;
         long long public_assembly_ms = 0;
         long long total_ms = 0;
     };

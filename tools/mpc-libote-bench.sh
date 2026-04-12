@@ -30,7 +30,7 @@ emit_setup_metrics() {
   local output="$2"
   echo "${prefix}setup_total_ms_reported=$(extract_metric "${output}" 'setup_total_ms')"
   echo "${prefix}stateful_wots_ms=$(extract_metric "${output}" 'stateful_wots_ms')"
-  echo "${prefix}top_stateless_wots_ms=$(extract_metric "${output}" 'top_stateless_wots_ms')"
+  echo "${prefix}public_sl_ms=$(extract_metric "${output}" 'public_sl_ms')"
   echo "${prefix}public_assembly_ms=$(extract_metric "${output}" 'public_assembly_ms')"
 }
 

@@ -161,7 +161,7 @@ int main(int argc, char** argv)
             std::cout << "sample_secret_shares_ms=" << setup.metrics.sample_secret_shares_ms << "\n";
             std::cout << "commitment_check_ms=" << setup.metrics.commitment_check_ms << "\n";
             std::cout << "stateful_wots_ms=" << setup.metrics.stateful_wots_ms << "\n";
-            std::cout << "top_stateless_wots_ms=" << setup.metrics.top_stateless_wots_ms << "\n";
+            std::cout << "public_sl_ms=" << setup.metrics.public_sl_ms << "\n";
             std::cout << "public_assembly_ms=" << setup.metrics.public_assembly_ms << "\n";
             std::cout << "setup_total_ms=" << setup.metrics.total_ms << "\n";
             std::cout << "pk_seed=" << MPC::bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";

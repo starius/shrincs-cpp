@@ -147,6 +147,157 @@ namespace MPC
             delete[] adrs;
             return top_stateless_leaves;
         }
+
+        StatefulSetupArtifacts assemble_stateful_setup_artifacts_common(
+            const StatefulSetupPublicMaterial& public_material,
+            const unsigned char* pk_seed,
+            const unsigned char* sl_override,
+            const std::vector<unsigned char>* top_stateless_leaves)
+        {
+            if (public_material.stateful_chain_commitments.size() !=
+                    static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN ||
+                public_material.stateful_endpoints.size() !=
+                    static_cast<size_t>(HSF + 1) * L * N)
+            {
+                throw std::runtime_error("Unexpected public setup material size");
+            }
+            if (sl_override == nullptr &&
+                (top_stateless_leaves == nullptr ||
+                 top_stateless_leaves->size() != static_cast<size_t>(1u << H_PRIME) * N))
+            {
+                throw std::runtime_error("Unexpected top stateless leaf material size");
+            }
+
+            StatefulSetupArtifacts artifacts;
+            artifacts.stateful_chain_commitments =
+                public_material.stateful_chain_commitments;
+            if (top_stateless_leaves != nullptr)
+            {
+                artifacts.top_stateless_leaves = *top_stateless_leaves;
+            }
+
+            unsigned char* adrs = new unsigned char[32]();
+            SHA256_CTX hash_ctx;
+            SHA256_Init(&hash_ctx);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+            setLayerAddress(adrs, 0);
+            setTreeAddress(adrs, 0, 0);
+            log_setup_stage_start("assemble_stateful_leaves");
+            auto stage_start = std::chrono::steady_clock::now();
+            ThrottledStageProgress leaf_progress(
+                "assemble_stateful_leaves",
+                HSF + 1,
+                "q");
+            for (uint32_t q = 1; q <= HSF + 1; q++)
+            {
+                auto leaf = WOTS_C::wots_public_key_from_endpoints(
+                    public_material.stateful_endpoints.data() +
+                        stateful_endpoint_offset(q, 0),
+                    hash_ctx,
+                    adrs,
+                    q,
+                    true);
+                memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
+                delete[] leaf;
+                leaf_progress.increment();
+            }
+            leaf_progress.finish();
+            log_setup_stage_finish(
+                "assemble_stateful_leaves",
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count());
+
+            log_setup_stage_start("assemble_sf_root");
+            stage_start = std::chrono::steady_clock::now();
+            auto sf = UXMSS::uxmss_root_from_leaves(
+                artifacts.stateful_leaves.data(),
+                hash_ctx,
+                adrs);
+            memcpy(artifacts.sf.data(), sf, N);
+            delete[] sf;
+            log_setup_stage_finish(
+                "assemble_sf_root",
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count());
+
+            log_setup_stage_start("assemble_stateful_auth_cache");
+            stage_start = std::chrono::steady_clock::now();
+            ThrottledStageProgress auth_progress(
+                "assemble_stateful_auth_cache",
+                HSF + 1,
+                "q");
+            for (uint32_t q = 1; q <= HSF + 1; q++)
+            {
+                auto auth = UXMSS::uxmss_auth_path_from_leaves(
+                    artifacts.stateful_leaves.data(),
+                    hash_ctx,
+                    adrs,
+                    q);
+                memcpy(
+                    artifacts.stateful_auth_cache.data() +
+                        stateful_auth_cache_offset(q),
+                    auth,
+                    stateful_auth_length(q) * N);
+                delete[] auth;
+                auth_progress.increment();
+            }
+            auth_progress.finish();
+            log_setup_stage_finish(
+                "assemble_stateful_auth_cache",
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count());
+
+            if (sl_override != nullptr)
+            {
+                log_setup_stage_start("set_stateful_only_sl");
+                stage_start = std::chrono::steady_clock::now();
+                memcpy(artifacts.sl.data(), sl_override, N);
+                log_setup_stage_finish(
+                    "set_stateful_only_sl",
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - stage_start).count());
+            }
+            else
+            {
+                setLayerAddress(adrs, D - 1);
+                setTreeAddress(adrs, 0, 0);
+                log_setup_stage_start("assemble_sl_root");
+                stage_start = std::chrono::steady_clock::now();
+                auto sl = XMSS::xmss_root_from_leaves(
+                    artifacts.top_stateless_leaves.data(),
+                    hash_ctx,
+                    adrs,
+                    H_PRIME);
+                memcpy(artifacts.sl.data(), sl, N);
+                delete[] sl;
+                log_setup_stage_finish(
+                    "assemble_sl_root",
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - stage_start).count());
+            }
+
+            memcpy(artifacts.pk.seed.data(), pk_seed, N);
+
+            setLayerAddress(adrs, 0);
+            setTreeAddress(adrs, 0, 0);
+            setTypeAndClear(adrs, ROOT);
+            log_setup_stage_start("assemble_final_root");
+            stage_start = std::chrono::steady_clock::now();
+            auto root_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+            root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sf.data(), N);
+            root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sl.data(), N);
+            HASH::sha256_finalize(root_ctx, artifacts.pk.root.data());
+            log_setup_stage_finish(
+                "assemble_final_root",
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count());
+
+            delete[] adrs;
+            return artifacts;
+        }
     }
 
     StatefulSetupArtifacts::StatefulSetupArtifacts()
@@ -411,114 +562,60 @@ namespace MPC
             pk_seed);
     }
 
+    std::array<unsigned char, N> derive_stateful_only_sl_from_share_seeds(
+        const unsigned char* lhs_wots_start_share_seed,
+        const unsigned char* rhs_wots_start_share_seed,
+        const unsigned char* pk_seed)
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
+
+        std::array<unsigned char, N> sl_material{};
+        std::array<unsigned char, N> sl{};
+        xor_bytes(
+            lhs_wots_start_share_seed,
+            rhs_wots_start_share_seed,
+            sl_material.size(),
+            sl_material.data());
+
+        SHA256_CTX ctx;
+        SHA256_Init(&ctx);
+        ctx = HASH::sha256_add_to_ctx(
+            ctx,
+            reinterpret_cast<const unsigned char*>(kLabel),
+            sizeof(kLabel) - 1);
+        ctx = HASH::sha256_add_to_ctx(ctx, pk_seed, N);
+        ctx = HASH::sha256_add_to_ctx(
+            ctx,
+            sl_material.data(),
+            sl_material.size());
+        HASH::sha256_finalize(ctx, sl.data());
+        sl[0] ^= 0x01;
+
+        return sl;
+    }
+
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const std::vector<unsigned char>& top_stateless_leaves,
         const unsigned char* pk_seed)
     {
-        if (public_material.stateful_chain_commitments.size() != static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN ||
-            public_material.stateful_endpoints.size() != static_cast<size_t>(HSF + 1) * L * N)
-        {
-            throw std::runtime_error("Unexpected public setup material size");
-        }
-        if (top_stateless_leaves.size() != static_cast<size_t>(1u << H_PRIME) * N)
-        {
-            throw std::runtime_error("Unexpected top stateless leaf material size");
-        }
+        return assemble_stateful_setup_artifacts_common(
+            public_material,
+            pk_seed,
+            nullptr,
+            &top_stateless_leaves);
+    }
 
-        StatefulSetupArtifacts artifacts;
-        artifacts.stateful_chain_commitments = public_material.stateful_chain_commitments;
-        artifacts.top_stateless_leaves = top_stateless_leaves;
-
-        unsigned char* adrs = new unsigned char[32]();
-        SHA256_CTX hash_ctx;
-        SHA256_Init(&hash_ctx);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
-
-        setLayerAddress(adrs, 0);
-        setTreeAddress(adrs, 0, 0);
-        log_setup_stage_start("assemble_stateful_leaves");
-        auto stage_start = std::chrono::steady_clock::now();
-        ThrottledStageProgress leaf_progress("assemble_stateful_leaves", HSF + 1, "q");
-        for (uint32_t q = 1; q <= HSF + 1; q++)
-        {
-            auto leaf = WOTS_C::wots_public_key_from_endpoints(
-                public_material.stateful_endpoints.data() + stateful_endpoint_offset(q, 0),
-                hash_ctx,
-                adrs,
-                q,
-                true);
-            memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
-            delete[] leaf;
-            leaf_progress.increment();
-        }
-        leaf_progress.finish();
-        log_setup_stage_finish(
-            "assemble_stateful_leaves",
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count());
-
-        log_setup_stage_start("assemble_sf_root");
-        stage_start = std::chrono::steady_clock::now();
-        auto sf = UXMSS::uxmss_root_from_leaves(artifacts.stateful_leaves.data(), hash_ctx, adrs);
-        memcpy(artifacts.sf.data(), sf, N);
-        delete[] sf;
-        log_setup_stage_finish(
-            "assemble_sf_root",
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count());
-
-        log_setup_stage_start("assemble_stateful_auth_cache");
-        stage_start = std::chrono::steady_clock::now();
-        ThrottledStageProgress auth_progress(
-            "assemble_stateful_auth_cache",
-            HSF + 1,
-            "q");
-        for (uint32_t q = 1; q <= HSF + 1; q++)
-        {
-            auto auth = UXMSS::uxmss_auth_path_from_leaves(artifacts.stateful_leaves.data(), hash_ctx, adrs, q);
-            memcpy(artifacts.stateful_auth_cache.data() + stateful_auth_cache_offset(q), auth, stateful_auth_length(q) * N);
-            delete[] auth;
-            auth_progress.increment();
-        }
-        auth_progress.finish();
-        log_setup_stage_finish(
-            "assemble_stateful_auth_cache",
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count());
-
-        setLayerAddress(adrs, D - 1);
-        setTreeAddress(adrs, 0, 0);
-        log_setup_stage_start("assemble_sl_root");
-        stage_start = std::chrono::steady_clock::now();
-        auto sl = XMSS::xmss_root_from_leaves(artifacts.top_stateless_leaves.data(), hash_ctx, adrs, H_PRIME);
-        memcpy(artifacts.sl.data(), sl, N);
-        delete[] sl;
-        log_setup_stage_finish(
-            "assemble_sl_root",
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count());
-
-        memcpy(artifacts.pk.seed.data(), pk_seed, N);
-
-        setLayerAddress(adrs, 0);
-        setTreeAddress(adrs, 0, 0);
-        setTypeAndClear(adrs, ROOT);
-        log_setup_stage_start("assemble_final_root");
-        stage_start = std::chrono::steady_clock::now();
-        auto root_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
-        root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sf.data(), N);
-        root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sl.data(), N);
-        HASH::sha256_finalize(root_ctx, artifacts.pk.root.data());
-        log_setup_stage_finish(
-            "assemble_final_root",
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count());
-
-        delete[] adrs;
-        return artifacts;
+    StatefulSetupArtifacts assemble_stateful_setup_artifacts(
+        const StatefulSetupPublicMaterial& public_material,
+        const unsigned char* sl,
+        const unsigned char* pk_seed)
+    {
+        return assemble_stateful_setup_artifacts_common(
+            public_material,
+            pk_seed,
+            sl,
+            nullptr);
     }
 
     StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed)

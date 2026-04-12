@@ -137,21 +137,25 @@ namespace MPC
                 std::chrono::steady_clock::now() - stage_start).count();
         log_setup_stage_finish("stateful_wots", setup.metrics.stateful_wots_ms);
 
-        log_setup_stage_start("top_stateless_wots");
+        log_setup_stage_start("derive_public_sl");
         stage_start = std::chrono::steady_clock::now();
-        auto top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(
-            setup.party0.secret_shares,
-            setup.party1.secret_shares);
-        setup.metrics.top_stateless_wots_ms =
+        const auto sl = derive_stateful_only_sl_from_share_seeds(
+            setup.party0.secret_shares.wots_start_share_seed.data(),
+            setup.party1.secret_shares.wots_start_share_seed.data(),
+            combined.pk_seed.data());
+        setup.metrics.public_sl_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stage_start).count();
         log_setup_stage_finish(
-            "top_stateless_wots",
-            setup.metrics.top_stateless_wots_ms);
+            "derive_public_sl",
+            setup.metrics.public_sl_ms);
 
         log_setup_stage_start("public_assembly");
         stage_start = std::chrono::steady_clock::now();
-        setup.public_artifacts = assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
+        setup.public_artifacts = assemble_stateful_setup_artifacts(
+            public_material,
+            sl.data(),
+            combined.pk_seed.data());
         setup.metrics.public_assembly_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stage_start).count();

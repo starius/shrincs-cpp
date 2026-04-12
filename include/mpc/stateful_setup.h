@@ -58,9 +58,17 @@ namespace MPC
         const unsigned char* lhs_wots_start_share_seed,
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed);
+    std::array<unsigned char, N> derive_stateful_only_sl_from_share_seeds(
+        const unsigned char* lhs_wots_start_share_seed,
+        const unsigned char* rhs_wots_start_share_seed,
+        const unsigned char* pk_seed);
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const std::vector<unsigned char>& top_stateless_leaves,
+        const unsigned char* pk_seed);
+    StatefulSetupArtifacts assemble_stateful_setup_artifacts(
+        const StatefulSetupPublicMaterial& public_material,
+        const unsigned char* sl,
         const unsigned char* pk_seed);
     StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed);
 }
