@@ -73,11 +73,23 @@ values and stops at the first one that satisfies the public predicate.
 Replacing the candidate source:
 
 - from `prf_msg(sk_prf, ..., ctr)`; to
-- `Hash(public_seed, ctr, ...)`
+- the same `prf_msg(...)` formula with a jointly derived public substitute
+  for `sk_prf`
 
 does not obviously give the signer new biasing power over the digest shape.
 The signer already has search power; the important property is that the
 candidate stream remains pseudorandom-looking and jointly agreed.
+
+The cleanest way to do that in the two-party setting is:
+
+1. each party samples a fresh per-signature secret component;
+2. they commit to those components;
+3. they reveal them;
+4. derive a shared public pseudo-`sk_prf` from the XOR of the two revealed
+   components.
+
+That preserves deterministic agreement on the candidate stream while removing
+the secret MPC dependency from the grind loop.
 
 ### Main safety requirements
 
@@ -101,34 +113,42 @@ without changing the current stateless verifier.
 
 ## Recommended Experimental Design
 
-### Variant A: public-coin grind, verifier-compatible
+### Variant A: revealed-share deterministic grind, verifier-compatible
 
 This is the first thing to try locally.
 
 Design:
 
-1. Each party samples a short `grind_share`.
+1. Each party samples a fresh per-signature secret component:
+   `share_a`, `share_b`.
 2. They commit and reveal those shares.
-3. Derive a public session seed:
-   `rho = H("shrincs-fors-grind-seed/v1" || pk_seed || pk_root || sid ||
-   grind_share_0 XOR grind_share_1)`.
-4. For `ctr = 0, 1, 2, ...` derive:
-   `R = H("shrincs-fors-grind-r/v1" || rho || message || ctr)`.
-5. Run the existing public digest and acceptance test.
-6. Stop at the first valid `ctr`.
-7. Sign with the existing FORS/XMSS code under that digest.
+3. Derive a public pseudo-`sk_prf`:
+   `public_prf = H_tagged("shrincs-fors-public-prf/v1",
+   share_a XOR share_b)`.
+4. Optionally flip one fixed bit of `public_prf` after hashing if we want the
+   explicit convention that this value is not a raw hash output.
+5. Reuse the current `prf_msg(...)` formula unchanged except for substituting
+   `public_prf` in place of secret `sk_prf`.
+6. For `ctr = 0, 1, 2, ...`, compute the candidate
+   `R = prf_msg(public_prf, pk_seed, opt_rand, message, true, ctr)`.
+7. Run the existing public digest and acceptance test.
+8. Stop at the first valid `ctr`.
+9. Sign with the existing FORS/XMSS code under that digest.
 
 Properties:
 
 - `ctr` again only selects the candidate `R`;
 - each trial is then fully public:
-  - one public candidate-`R` derivation;
+  - one public candidate-`R` derivation through the existing `prf_msg(...)`
+    formula;
   - one public digest hash;
   - one public parse/check step;
 - no MPC in the grind loop;
 - no verifier change;
 - no signature-size change;
 - same public acceptance rule as today.
+- the resulting candidate stream is deterministic once both shares are
+  revealed.
 
 This is the most important local experiment because it preserves current
 signature bytes and current verifier logic.
@@ -161,9 +181,16 @@ much closer to current verifier semantics.
 
 Mitigation:
 
-- use commit-then-reveal for the public grind seed;
-- bind both shares into the transcript;
+- use commit-then-reveal for the revealed per-signature components;
+- bind commitments, reveals, and the derived `public_prf` into the transcript;
 - use the first valid `ctr`.
+
+Abort caveat:
+
+- commit/reveal prevents bias of the final value if both parties complete;
+- it does not prevent abort after seeing the other reveal;
+- that should be handled the same way as other post-reservation aborts:
+  burn the session.
 
 ### Risk 2: public-grind remains too slow
 
@@ -178,13 +205,29 @@ Mitigation:
 ### Risk 3: proof/argument drift from the current scheme story
 
 Even if verifier compatibility holds, the security argument changes because
-`R` is no longer derived from `sk_prf`.
+`R` is no longer derived from a non-revealed `sk_prf`.
 
 Mitigation:
 
 - treat Variant A as an experimental mode first;
 - describe it honestly in the public issue as a design tradeoff;
 - compare it against the simpler "full K FORS trees, no grind" alternative.
+
+### Risk 4: reusing the revealed source across signatures
+
+If the same revealed replacement for `sk_prf` were reused across many
+signatures, outsiders could predict the full candidate stream for every
+message.
+
+That may still be verifier-compatible, but it is a weaker and less clean
+story than needed.
+
+Mitigation:
+
+- use fresh revealed components per signing session;
+- bind `sid` into the commit/reveal transcript;
+- treat the derived `public_prf` as ephemeral per signature, not as a
+  long-lived key field.
 
 ## Work Plan
 
@@ -211,7 +254,7 @@ This gives the baseline for the public issue.
 Introduce an explicit stateless FORS mode, for example:
 
 - `secret_prf_grind`
-- `public_coin_grind`
+- `revealed_share_prf_grind`
 - optionally later: `full_fors_no_grind`
 
 Keep the default on current semantics until measurements are complete.
@@ -224,9 +267,12 @@ MPC simulator immediately.
 
 Implement:
 
-- public grind-seed derivation;
-- public candidate `R` derivation;
-- transcript binding for the seed, `ctr`, `R`, digest, and indices;
+- commit/reveal of fresh per-signature components;
+- derivation of the public pseudo-`sk_prf`;
+- public candidate `R` derivation through the existing `prf_msg(...)`
+  formula;
+- transcript binding for commitments, reveals, `public_prf`, `ctr`, `R`,
+  digest, and indices;
 - stateless sign/verify regression tests.
 
 Success criteria:
@@ -271,13 +317,13 @@ The issue should include:
 4. safety analysis of the proposed change;
 5. performance numbers from the local prototype;
 6. a concrete proposed change:
-   - first choice: public-coin grind with first-valid-`ctr`;
+   - first choice: revealed-share deterministic grind with first-valid-`ctr`;
    - fallback choice: full `K`-tree FORS with no grind.
 
 ## Recommended Order For The Next Task
 
 1. instrument the current stateless sign path;
-2. implement `public_coin_grind`;
+2. implement `revealed_share_prf_grind`;
 3. measure it;
 4. only if it is still too slow, implement `full_fors_no_grind`;
 5. then draft the public issue with numbers.
