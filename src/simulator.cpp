@@ -1,7 +1,9 @@
 #include "mpc/simulator.h"
 
+#include <chrono>
 #include <stdexcept>
 
+#include "mpc/progress.h"
 #include "mpc/state_store.h"
 
 namespace MPC
@@ -85,6 +87,8 @@ namespace MPC
 
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels)
     {
+        const auto total_start = std::chrono::steady_clock::now();
+        log_setup_stage_start("setup");
         ensure_empty_store(party0_log_path);
         ensure_empty_store(party1_log_path);
 
@@ -92,25 +96,73 @@ namespace MPC
         setup.party0.state_log_path = party0_log_path;
         setup.party1.state_log_path = party1_log_path;
 
-        setup.party0.seed_shares = kernels.sample_seed_shares();
-        setup.party1.seed_shares = kernels.sample_seed_shares();
+        log_setup_stage_start("sample_secret_shares");
+        auto stage_start = std::chrono::steady_clock::now();
+        setup.party0.secret_shares = kernels.sample_secret_shares();
+        setup.party1.secret_shares = kernels.sample_secret_shares();
+        setup.metrics.sample_secret_shares_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count();
+        log_setup_stage_finish(
+            "sample_secret_shares",
+            setup.metrics.sample_secret_shares_ms);
 
-        auto commitment0 = commit_dealerless_seed_shares(setup.party0.seed_shares);
-        auto commitment1 = commit_dealerless_seed_shares(setup.party1.seed_shares);
-        verify_dealerless_seed_commitment(setup.party0.seed_shares, commitment0);
-        verify_dealerless_seed_commitment(setup.party1.seed_shares, commitment1);
+        log_setup_stage_start("commitment_check");
+        stage_start = std::chrono::steady_clock::now();
+        const auto commitment0 =
+            commit_dealerless_secret_shares(setup.party0.secret_shares);
+        const auto commitment1 =
+            commit_dealerless_secret_shares(setup.party1.secret_shares);
+        verify_dealerless_secret_commitment(setup.party0.secret_shares, commitment0);
+        verify_dealerless_secret_commitment(setup.party1.secret_shares, commitment1);
+        setup.metrics.commitment_check_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count();
+        log_setup_stage_finish(
+            "commitment_check",
+            setup.metrics.commitment_check_ms);
 
-        auto combined = combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
+        auto combined = combine_dealerless_secret_shares(
+            setup.party0.secret_shares,
+            setup.party1.secret_shares);
+        log_setup_stage_start("stateful_wots");
+        stage_start = std::chrono::steady_clock::now();
         auto public_material = kernels.secure_wots_chain_batch(
-            setup.party0.seed_shares,
-            setup.party1.seed_shares,
+            setup.party0.secret_shares,
+            setup.party1.secret_shares,
             setup.party0.stateful_chain_cache_share,
             setup.party1.stateful_chain_cache_share);
+        setup.metrics.stateful_wots_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count();
+        log_setup_stage_finish("stateful_wots", setup.metrics.stateful_wots_ms);
+
+        log_setup_stage_start("top_stateless_wots");
+        stage_start = std::chrono::steady_clock::now();
         auto top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(
-            setup.party0.seed_shares,
-            setup.party1.seed_shares);
+            setup.party0.secret_shares,
+            setup.party1.secret_shares);
+        setup.metrics.top_stateless_wots_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count();
+        log_setup_stage_finish(
+            "top_stateless_wots",
+            setup.metrics.top_stateless_wots_ms);
+
+        log_setup_stage_start("public_assembly");
+        stage_start = std::chrono::steady_clock::now();
         setup.public_artifacts = assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
+        setup.metrics.public_assembly_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count();
+        log_setup_stage_finish(
+            "public_assembly",
+            setup.metrics.public_assembly_ms);
         setup.key_id = public_key_id_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.root.data());
+        setup.metrics.total_ms =
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - total_start).count();
+        log_setup_stage_finish("setup", setup.metrics.total_ms);
 
         return setup;
     }
@@ -151,7 +203,11 @@ namespace MPC
 
         try
         {
-            auto r = kernels.secure_prf_msg(setup.party0.seed_shares, setup.party1.seed_shares, setup.public_artifacts.pk.seed.data(), message);
+            auto r = kernels.secure_prf_msg(
+                setup.party0.secret_shares,
+                setup.party1.secret_shares,
+                setup.public_artifacts.pk.seed.data(),
+                message);
             result.r = r;
 
             std::array<unsigned char, 32> adrs{};

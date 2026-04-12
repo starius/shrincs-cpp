@@ -13,7 +13,6 @@ namespace MPC
 {
     struct LibOteStatefulLeafGmwMetrics
     {
-        LibOteSha256GmwBatchMetrics start_round;
         std::vector<LibOteSha256GmwBatchMetrics> step_rounds;
         long long total_ms = 0;
     };
@@ -26,16 +25,16 @@ namespace MPC
     };
 
     LibOteStatefulLeafBatchResult libote_secure_wots_leaf_chain_cache_gmw(
-        const std::array<unsigned char, N>& lhs_seed_share,
-        const std::array<unsigned char, N>& rhs_seed_share,
+        const unsigned char* lhs_start_shares,
+        const unsigned char* rhs_start_shares,
         const unsigned char* pk_seed,
         uint32_t keypair,
         bool stateful,
         LibOteStatefulLeafGmwMetrics* metrics = nullptr);
 
     LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
-        const std::array<unsigned char, N>& lhs_seed_share,
-        const std::array<unsigned char, N>& rhs_seed_share,
+        const unsigned char* lhs_start_shares,
+        const unsigned char* rhs_start_shares,
         const unsigned char* pk_seed,
         uint32_t q,
         LibOteStatefulLeafGmwMetrics* metrics = nullptr);

@@ -103,20 +103,32 @@ namespace MPC
         }
 
         size_t offset = 0;
-        memcpy(party0.data() + offset, setup.party0.seed_shares.seed_share.data(), N);
+        memcpy(
+            party0.data() + offset,
+            setup.party0.secret_shares.wots_start_share_seed.data(),
+            N);
         offset += N;
-        memcpy(party0.data() + offset, setup.party0.seed_shares.prf_share.data(), N);
+        memcpy(party0.data() + offset, setup.party0.secret_shares.prf_share.data(), N);
         offset += N;
-        memcpy(party0.data() + offset, setup.party0.seed_shares.pk_seed_share.data(), N);
+        memcpy(
+            party0.data() + offset,
+            setup.party0.secret_shares.pk_seed_share.data(),
+            N);
         offset += N;
         memcpy(party0.data() + offset, setup.party0.stateful_chain_cache_share.data(), CHAIN_CACHE_SHARE_SIZE);
 
         offset = 0;
-        memcpy(party1.data() + offset, setup.party1.seed_shares.seed_share.data(), N);
+        memcpy(
+            party1.data() + offset,
+            setup.party1.secret_shares.wots_start_share_seed.data(),
+            N);
         offset += N;
-        memcpy(party1.data() + offset, setup.party1.seed_shares.prf_share.data(), N);
+        memcpy(party1.data() + offset, setup.party1.secret_shares.prf_share.data(), N);
         offset += N;
-        memcpy(party1.data() + offset, setup.party1.seed_shares.pk_seed_share.data(), N);
+        memcpy(
+            party1.data() + offset,
+            setup.party1.secret_shares.pk_seed_share.data(),
+            N);
         offset += N;
         memcpy(party1.data() + offset, setup.party1.stateful_chain_cache_share.data(), CHAIN_CACHE_SHARE_SIZE);
 
@@ -161,20 +173,32 @@ namespace MPC
         setup.party1.state_log_path = (dir / "party1.log").string();
 
         size_t offset = 0;
-        memcpy(setup.party0.seed_shares.seed_share.data(), party0.data() + offset, N);
+        memcpy(
+            setup.party0.secret_shares.wots_start_share_seed.data(),
+            party0.data() + offset,
+            N);
         offset += N;
-        memcpy(setup.party0.seed_shares.prf_share.data(), party0.data() + offset, N);
+        memcpy(setup.party0.secret_shares.prf_share.data(), party0.data() + offset, N);
         offset += N;
-        memcpy(setup.party0.seed_shares.pk_seed_share.data(), party0.data() + offset, N);
+        memcpy(
+            setup.party0.secret_shares.pk_seed_share.data(),
+            party0.data() + offset,
+            N);
         offset += N;
         setup.party0.stateful_chain_cache_share.assign(party0.data() + offset, party0.data() + offset + CHAIN_CACHE_SHARE_SIZE);
 
         offset = 0;
-        memcpy(setup.party1.seed_shares.seed_share.data(), party1.data() + offset, N);
+        memcpy(
+            setup.party1.secret_shares.wots_start_share_seed.data(),
+            party1.data() + offset,
+            N);
         offset += N;
-        memcpy(setup.party1.seed_shares.prf_share.data(), party1.data() + offset, N);
+        memcpy(setup.party1.secret_shares.prf_share.data(), party1.data() + offset, N);
         offset += N;
-        memcpy(setup.party1.seed_shares.pk_seed_share.data(), party1.data() + offset, N);
+        memcpy(
+            setup.party1.secret_shares.pk_seed_share.data(),
+            party1.data() + offset,
+            N);
         offset += N;
         setup.party1.stateful_chain_cache_share.assign(party1.data() + offset, party1.data() + offset + CHAIN_CACHE_SHARE_SIZE);
 

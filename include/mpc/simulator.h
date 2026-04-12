@@ -13,9 +13,19 @@ namespace MPC
 {
     struct LocalSimulatorPartyState
     {
-        DealerlessSeedShares seed_shares;
+        DealerlessSecretShares secret_shares;
         std::vector<unsigned char> stateful_chain_cache_share;
         std::string state_log_path;
+    };
+
+    struct LocalSimulatorSetupMetrics
+    {
+        long long sample_secret_shares_ms = 0;
+        long long commitment_check_ms = 0;
+        long long stateful_wots_ms = 0;
+        long long top_stateless_wots_ms = 0;
+        long long public_assembly_ms = 0;
+        long long total_ms = 0;
     };
 
     struct LocalSimulatorSetup
@@ -24,6 +34,7 @@ namespace MPC
         LocalSimulatorPartyState party0;
         LocalSimulatorPartyState party1;
         StatefulSetupArtifacts public_artifacts;
+        LocalSimulatorSetupMetrics metrics;
     };
 
     struct LocalSimulatorSignResult

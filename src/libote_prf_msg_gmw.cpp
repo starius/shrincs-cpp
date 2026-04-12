@@ -3,9 +3,11 @@
 #include <stdexcept>
 
 #include "mpc/libote_stateful_leaf_gmw.h"
+#include "mpc/progress.h"
 #include "mpc/prf_msg_layout.h"
 #include "mpc/protocol.h"
 #include "mpc/secure_kernels.h"
+#include "mpc/stateful_chain_layout.h"
 #include "shrincs.h"
 
 #ifdef MPC_ENABLE_LIBOTE_SECURE_KERNELS
@@ -783,20 +785,22 @@ namespace
     class LibOtePrfMsgGmwKernels : public MPC::SecureKernels
     {
         public:
-            MPC::DealerlessSeedShares sample_seed_shares() override
+            MPC::DealerlessSecretShares sample_secret_shares() override
             {
-                return m_cleartext.sample_seed_shares();
+                return m_cleartext.sample_secret_shares();
             }
 
             MPC::StatefulSetupPublicMaterial secure_wots_chain_batch(
-                const MPC::DealerlessSeedShares& lhs,
-                const MPC::DealerlessSeedShares& rhs,
+                const MPC::DealerlessSecretShares& lhs,
+                const MPC::DealerlessSecretShares& rhs,
                 std::vector<unsigned char>& share0,
                 std::vector<unsigned char>& share1) override
             {
-                auto combined = combine_dealerless_seed_shares(lhs, rhs);
+                const auto combined = combine_dealerless_secret_shares(lhs, rhs);
                 const uint32_t q_range = configured_stateful_leaf_q_range();
                 const bool hybrid_range = q_range < (HSF + 1);
+                const uint32_t setup_threads = configured_setup_parallelism();
+                const auto stage_start = std::chrono::steady_clock::now();
 
                 MPC::StatefulSetupPublicMaterial public_material;
                 if (hybrid_range)
@@ -809,11 +813,30 @@ namespace
                     share1.resize(static_cast<size_t>(HSF + 1) * L * W * N);
                 }
 
+                MPC::log_setup_stage_start(
+                    "stateful_wots_leaf_batches",
+                    "range=" + std::to_string(q_range) +
+                        " threads=" + std::to_string(setup_threads));
+                MPC::ThrottledStageProgress progress("stateful_wots_leaf_batches", q_range, "q");
                 parallel_indexed(q_range, [&](uint32_t index) {
                     const uint32_t q = index + 1;
+                    std::vector<unsigned char> lhs_start_shares(L * N);
+                    std::vector<unsigned char> rhs_start_shares(L * N);
+                    MPC::derive_wots_start_share_batch(
+                        lhs.wots_start_share_seed.data(),
+                        combined.pk_seed.data(),
+                        q,
+                        true,
+                        lhs_start_shares.data());
+                    MPC::derive_wots_start_share_batch(
+                        rhs.wots_start_share_seed.data(),
+                        combined.pk_seed.data(),
+                        q,
+                        true,
+                        rhs_start_shares.data());
                     auto leaf_result = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
-                        lhs.seed_share,
-                        rhs.seed_share,
+                        lhs_start_shares.data(),
+                        rhs_start_shares.data(),
                         combined.pk_seed.data(),
                         q,
                         nullptr);
@@ -824,18 +847,28 @@ namespace
                     }
 
                     inject_stateful_leaf_batch(q, leaf_result, share0, share1, public_material);
+                    progress.increment();
                 });
+                progress.finish();
+                const auto stage_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count();
+                MPC::log_setup_stage_finish(
+                    "stateful_wots_leaf_batches",
+                    stage_ms,
+                    "range=" + std::to_string(q_range));
 
                 return public_material;
             }
 
             std::vector<unsigned char> secure_top_xmss_leaf_batch(
-                const MPC::DealerlessSeedShares& lhs,
-                const MPC::DealerlessSeedShares& rhs) override
+                const MPC::DealerlessSecretShares& lhs,
+                const MPC::DealerlessSecretShares& rhs) override
             {
-                auto combined = combine_dealerless_seed_shares(lhs, rhs);
+                const auto combined = combine_dealerless_secret_shares(lhs, rhs);
                 const uint32_t leaf_range = configured_top_stateless_leaf_range();
                 const bool hybrid_range = leaf_range < (1u << H_PRIME);
+                const uint32_t setup_threads = configured_setup_parallelism();
+                const auto stage_start = std::chrono::steady_clock::now();
                 std::vector<unsigned char> top_stateless_leaves;
 
                 if (hybrid_range)
@@ -847,10 +880,32 @@ namespace
                     top_stateless_leaves.resize((1u << H_PRIME) * N);
                 }
 
+                MPC::log_setup_stage_start(
+                    "top_stateless_leaf_batches",
+                    "range=" + std::to_string(leaf_range) +
+                        " threads=" + std::to_string(setup_threads));
+                MPC::ThrottledStageProgress progress(
+                    "top_stateless_leaf_batches",
+                    leaf_range,
+                    "leaf");
                 parallel_indexed(leaf_range, [&](uint32_t idx) {
+                    std::vector<unsigned char> lhs_start_shares(L * N);
+                    std::vector<unsigned char> rhs_start_shares(L * N);
+                    MPC::derive_wots_start_share_batch(
+                        lhs.wots_start_share_seed.data(),
+                        combined.pk_seed.data(),
+                        idx,
+                        false,
+                        lhs_start_shares.data());
+                    MPC::derive_wots_start_share_batch(
+                        rhs.wots_start_share_seed.data(),
+                        combined.pk_seed.data(),
+                        idx,
+                        false,
+                        rhs_start_shares.data());
                     auto leaf_result = MPC::libote_secure_wots_leaf_chain_cache_gmw(
-                        lhs.seed_share,
-                        rhs.seed_share,
+                        lhs_start_shares.data(),
+                        rhs_start_shares.data(),
                         combined.pk_seed.data(),
                         idx,
                         false,
@@ -874,14 +929,22 @@ namespace
                         leaf.begin(),
                         leaf.end(),
                         top_stateless_leaves.begin() + static_cast<size_t>(idx) * N);
+                    progress.increment();
                 });
+                progress.finish();
+                const auto stage_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count();
+                MPC::log_setup_stage_finish(
+                    "top_stateless_leaf_batches",
+                    stage_ms,
+                    "range=" + std::to_string(leaf_range));
 
                 return top_stateless_leaves;
             }
 
             std::array<unsigned char, R_LEN> secure_prf_msg(
-                const MPC::DealerlessSeedShares& lhs,
-                const MPC::DealerlessSeedShares& rhs,
+                const MPC::DealerlessSecretShares& lhs,
+                const MPC::DealerlessSecretShares& rhs,
                 const unsigned char* pk_seed,
                 const std::vector<unsigned char>& message) override
             {

@@ -4,21 +4,22 @@
 
 namespace MPC
 {
-    DealerlessSeedShares CleartextSimulatorKernels::sample_seed_shares()
+    DealerlessSecretShares CleartextSimulatorKernels::sample_secret_shares()
     {
-        return sample_dealerless_seed_shares();
+        return sample_dealerless_secret_shares();
     }
 
     StatefulSetupPublicMaterial CleartextSimulatorKernels::secure_wots_chain_batch(
-        const DealerlessSeedShares& lhs,
-        const DealerlessSeedShares& rhs,
+        const DealerlessSecretShares& lhs,
+        const DealerlessSecretShares& rhs,
         std::vector<unsigned char>& share0,
         std::vector<unsigned char>& share1)
     {
-        auto combined = combine_dealerless_seed_shares(lhs, rhs);
         std::vector<unsigned char> clear_cache;
-        auto public_material = derive_stateful_setup_public_material(
-            combined.sk_seed.data(),
+        const auto combined = combine_dealerless_secret_shares(lhs, rhs);
+        auto public_material = derive_stateful_setup_public_material_from_share_seeds(
+            lhs.wots_start_share_seed.data(),
+            rhs.wots_start_share_seed.data(),
             combined.pk_seed.data(),
             &clear_cache);
 
@@ -35,20 +36,23 @@ namespace MPC
     }
 
     std::vector<unsigned char> CleartextSimulatorKernels::secure_top_xmss_leaf_batch(
-        const DealerlessSeedShares& lhs,
-        const DealerlessSeedShares& rhs)
+        const DealerlessSecretShares& lhs,
+        const DealerlessSecretShares& rhs)
     {
-        auto combined = combine_dealerless_seed_shares(lhs, rhs);
-        return derive_top_stateless_leaves(combined.sk_seed.data(), combined.pk_seed.data());
+        const auto combined = combine_dealerless_secret_shares(lhs, rhs);
+        return derive_top_stateless_leaves_from_share_seeds(
+            lhs.wots_start_share_seed.data(),
+            rhs.wots_start_share_seed.data(),
+            combined.pk_seed.data());
     }
 
     std::array<unsigned char, R_LEN> CleartextSimulatorKernels::secure_prf_msg(
-        const DealerlessSeedShares& lhs,
-        const DealerlessSeedShares& rhs,
+        const DealerlessSecretShares& lhs,
+        const DealerlessSecretShares& rhs,
         const unsigned char* pk_seed,
         const std::vector<unsigned char>& message)
     {
-        auto combined = combine_dealerless_seed_shares(lhs, rhs);
+        auto combined = combine_dealerless_secret_shares(lhs, rhs);
 
         std::array<unsigned char, N> opt_rand;
         memcpy(opt_rand.data(), pk_seed, N);

@@ -13,21 +13,20 @@ namespace MPC
 {
     inline constexpr size_t TRANSCRIPT_HASH_LEN = 32;
 
-    struct DealerlessSeedShares
+    struct DealerlessSecretShares
     {
-        std::array<unsigned char, N> seed_share;
+        std::array<unsigned char, N> wots_start_share_seed;
         std::array<unsigned char, N> prf_share;
         std::array<unsigned char, N> pk_seed_share;
     };
 
-    struct DealerlessSeedCommitment
+    struct DealerlessSecretCommitment
     {
         std::array<unsigned char, TRANSCRIPT_HASH_LEN> digest;
     };
 
-    struct CombinedSeeds
+    struct CombinedSecrets
     {
-        std::array<unsigned char, N> sk_seed;
         std::array<unsigned char, N> sk_prf;
         std::array<unsigned char, N> pk_seed;
     };
@@ -43,10 +42,14 @@ namespace MPC
         std::array<unsigned char, L> msg_digits;
     };
 
-    DealerlessSeedShares sample_dealerless_seed_shares();
-    DealerlessSeedCommitment commit_dealerless_seed_shares(const DealerlessSeedShares& shares);
-    void verify_dealerless_seed_commitment(const DealerlessSeedShares& shares, const DealerlessSeedCommitment& commitment);
-    CombinedSeeds combine_dealerless_seed_shares(const DealerlessSeedShares& lhs, const DealerlessSeedShares& rhs);
+    DealerlessSecretShares sample_dealerless_secret_shares();
+    DealerlessSecretCommitment commit_dealerless_secret_shares(const DealerlessSecretShares& shares);
+    void verify_dealerless_secret_commitment(
+        const DealerlessSecretShares& shares,
+        const DealerlessSecretCommitment& commitment);
+    CombinedSecrets combine_dealerless_secret_shares(
+        const DealerlessSecretShares& lhs,
+        const DealerlessSecretShares& rhs);
 
     std::array<unsigned char, TRANSCRIPT_HASH_LEN> sha3_256_digest(const unsigned char* data, size_t len);
     std::string bytes_to_hex(const unsigned char* data, size_t len);

@@ -21,6 +21,7 @@ namespace WOTS_C
     void chain(const unsigned char* m, uint32_t start, uint32_t steps, SHA256_CTX hash_ctx, unsigned char* adrs, unsigned char* out);
     void wots_message_digest(const unsigned char* message, uint32_t message_len, const unsigned char* r, const unsigned char* pk_seed, const unsigned char* pk_root, unsigned char* adrs, bool sf, bool is_internal, unsigned char* digest_out);
     void wots_prepare_signature_inputs(const unsigned char* message, uint32_t message_len, const unsigned char* r, const unsigned char* pk_seed, const unsigned char* pk_root, unsigned char* adrs, uint32_t keypair, bool sf, bool is_internal, unsigned char* digest_out, uint32_t* ctr_out, unsigned char* msg_out);
+    void wots_chain_cache_from_starts(const unsigned char* starts, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, unsigned char* out);
     void wots_chain_cache(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, unsigned char* out);
     void wots_chain_values(const unsigned char* sk_seed, const unsigned char* msg, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf, unsigned char* out);
     unsigned char* wots_public_key_from_endpoints(const unsigned char* endpoints, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t keypair, bool sf);

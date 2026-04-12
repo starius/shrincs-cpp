@@ -6,6 +6,7 @@
 #include <vector>
 
 #include "mpc/libote_stateful_leaf_gmw.h"
+#include "mpc/stateful_chain_layout.h"
 #include "shrincs.h"
 
 namespace
@@ -18,23 +19,40 @@ namespace
 
     int run_leaf_smoke(uint32_t q)
     {
-        std::array<unsigned char, N> left_share{};
-        std::array<unsigned char, N> right_share{};
-        std::array<unsigned char, N> sk_seed{};
+        std::array<unsigned char, N> left_start_share_seed{};
+        std::array<unsigned char, N> right_start_share_seed{};
         std::array<unsigned char, N> pk_seed{};
+        std::vector<unsigned char> left_start_shares(L * N);
+        std::vector<unsigned char> right_start_shares(L * N);
+        std::vector<unsigned char> combined_starts(L * N);
 
         for (std::size_t i = 0; i < N; ++i)
         {
-            sk_seed[i] = static_cast<unsigned char>(0x60 + i);
-            left_share[i] = static_cast<unsigned char>(0x13 + 5 * i);
-            right_share[i] = static_cast<unsigned char>(left_share[i] ^ sk_seed[i]);
+            left_start_share_seed[i] = static_cast<unsigned char>(0x13 + 5 * i);
+            right_start_share_seed[i] = static_cast<unsigned char>(0x60 + i);
             pk_seed[i] = static_cast<unsigned char>(0x90 + i);
+        }
+        MPC::derive_wots_start_share_batch(
+            left_start_share_seed.data(),
+            pk_seed.data(),
+            q,
+            true,
+            left_start_shares.data());
+        MPC::derive_wots_start_share_batch(
+            right_start_share_seed.data(),
+            pk_seed.data(),
+            q,
+            true,
+            right_start_shares.data());
+        for (size_t i = 0; i < combined_starts.size(); ++i)
+        {
+            combined_starts[i] = left_start_shares[i] ^ right_start_shares[i];
         }
 
         MPC::LibOteStatefulLeafGmwMetrics metrics{};
         auto actual = MPC::libote_secure_stateful_leaf_chain_cache_gmw(
-            left_share,
-            right_share,
+            left_start_shares.data(),
+            right_start_shares.data(),
             pk_seed.data(),
             q,
             &metrics);
@@ -54,7 +72,13 @@ namespace
         hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
         setLayerAddress(adrs.data(), 0);
         setTreeAddress(adrs.data(), 0, 0);
-        WOTS_C::wots_chain_cache(sk_seed.data(), hash_ctx, adrs.data(), q, true, expected.data());
+        WOTS_C::wots_chain_cache_from_starts(
+            combined_starts.data(),
+            hash_ctx,
+            adrs.data(),
+            q,
+            true,
+            expected.data());
 
         if (recombined != expected)
         {
@@ -75,10 +99,10 @@ namespace
             throw std::runtime_error("gmw stateful leaf endpoints mismatch");
         }
 
-        size_t total_triples_used = metrics.start_round.triples_used;
-        size_t total_base_ot_network_bytes = metrics.start_round.base_ot_network_bytes;
-        size_t total_triple_ot_network_bytes = metrics.start_round.triple_ot_network_bytes;
-        size_t total_network_bytes = metrics.start_round.total_network_bytes;
+        size_t total_triples_used = 0;
+        size_t total_base_ot_network_bytes = 0;
+        size_t total_triple_ot_network_bytes = 0;
+        size_t total_network_bytes = 0;
         for (const auto& step_metrics : metrics.step_rounds)
         {
             total_triples_used += step_metrics.triples_used;
@@ -94,8 +118,6 @@ namespace
         std::cout << "q=" << q << '\n';
         std::cout << "chain_count=" << L << '\n';
         std::cout << "chain_steps=" << W << '\n';
-        std::cout << "start_jobs=" << metrics.start_round.job_count << '\n';
-        std::cout << "start_triples_used=" << metrics.start_round.triples_used << '\n';
         for (size_t i = 0; i < metrics.step_rounds.size(); ++i)
         {
             std::cout << "step" << (i + 1) << "_jobs=" << metrics.step_rounds[i].job_count << '\n';

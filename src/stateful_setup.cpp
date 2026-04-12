@@ -1,6 +1,10 @@
 #include "mpc/stateful_setup.h"
 
+#include <chrono>
 #include <stdexcept>
+
+#include "mpc/progress.h"
+#include "mpc/stateful_chain_layout.h"
 
 namespace MPC
 {
@@ -12,6 +16,136 @@ namespace MPC
             {
                 throw std::runtime_error("Invalid stateful q");
             }
+        }
+
+        void xor_bytes(
+            const unsigned char* lhs,
+            const unsigned char* rhs,
+            size_t len,
+            unsigned char* out)
+        {
+            for (size_t i = 0; i < len; ++i)
+            {
+                out[i] = lhs[i] ^ rhs[i];
+            }
+        }
+
+        StatefulSetupPublicMaterial derive_stateful_setup_public_material_from_chain_starts(
+            const unsigned char* stateful_chain_starts,
+            const unsigned char* pk_seed,
+            std::vector<unsigned char>* stateful_chain_cache_out)
+        {
+            StatefulSetupPublicMaterial public_material;
+            std::vector<unsigned char> stateful_chain_cache((HSF + 1) * L * W * N);
+            unsigned char* adrs = new unsigned char[32]();
+
+            SHA256_CTX hash_ctx;
+            SHA256_Init(&hash_ctx);
+
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+            std::vector<unsigned char> endpoints(L * N);
+            setLayerAddress(adrs, 0);
+            setTreeAddress(adrs, 0, 0);
+            for (uint32_t q = 1; q <= HSF + 1; q++)
+            {
+                const size_t start_offset = static_cast<size_t>(q - 1) * L * N;
+                const size_t chain_cache_offset = stateful_chain_cache_offset(q, 0, 0);
+                WOTS_C::wots_chain_cache_from_starts(
+                    stateful_chain_starts + start_offset,
+                    hash_ctx,
+                    adrs,
+                    q,
+                    true,
+                    stateful_chain_cache.data() + chain_cache_offset);
+
+                for (uint32_t i = 0; i < L; i++)
+                {
+                    for (uint32_t step = 0; step < W; step++)
+                    {
+                        const size_t cache_offset = stateful_chain_cache_offset(q, i, step);
+                        const auto digest = sha3_256_digest(
+                            stateful_chain_cache.data() + cache_offset,
+                            N);
+                        memcpy(
+                            public_material.stateful_chain_commitments.data() +
+                                stateful_chain_commitment_offset(q, i, step),
+                            digest.data(),
+                            digest.size());
+                    }
+
+                    const size_t endpoint_offset = stateful_chain_cache_offset(
+                        q,
+                        i,
+                        W - 1);
+                    memcpy(
+                        endpoints.data() + i * N,
+                        stateful_chain_cache.data() + endpoint_offset,
+                        N);
+                    memcpy(
+                        public_material.stateful_endpoints.data() +
+                            stateful_endpoint_offset(q, i),
+                        endpoints.data() + i * N,
+                        N);
+                }
+            }
+
+            delete[] adrs;
+
+            if (stateful_chain_cache_out != nullptr)
+            {
+                *stateful_chain_cache_out = std::move(stateful_chain_cache);
+            }
+
+            return public_material;
+        }
+
+        std::vector<unsigned char> derive_top_stateless_leaves_from_chain_starts(
+            const unsigned char* top_stateless_chain_starts,
+            const unsigned char* pk_seed)
+        {
+            std::vector<unsigned char> top_stateless_leaves((1u << H_PRIME) * N);
+            std::vector<unsigned char> stateless_chain_cache(L * W * N);
+            std::vector<unsigned char> endpoints(L * N);
+
+            unsigned char* adrs = new unsigned char[32]();
+            SHA256_CTX hash_ctx;
+            SHA256_Init(&hash_ctx);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+            setLayerAddress(adrs, D - 1);
+            setTreeAddress(adrs, 0, 0);
+            for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
+            {
+                const size_t start_offset = static_cast<size_t>(idx) * L * N;
+                WOTS_C::wots_chain_cache_from_starts(
+                    top_stateless_chain_starts + start_offset,
+                    hash_ctx,
+                    adrs,
+                    idx,
+                    false,
+                    stateless_chain_cache.data());
+                for (uint32_t i = 0; i < L; i++)
+                {
+                    memcpy(
+                        endpoints.data() + i * N,
+                        stateless_chain_cache.data() + (i * W + (W - 1)) * N,
+                        N);
+                }
+
+                const auto leaf = derive_top_stateless_leaf_from_endpoints(
+                    endpoints.data(),
+                    pk_seed,
+                    idx);
+                memcpy(top_stateless_leaves.data() + idx * N, leaf.data(), N);
+            }
+
+            delete[] adrs;
+            return top_stateless_leaves;
         }
     }
 
@@ -136,54 +270,58 @@ namespace MPC
         const unsigned char* pk_seed,
         std::vector<unsigned char>* stateful_chain_cache_out)
     {
-        StatefulSetupPublicMaterial public_material;
-        std::vector<unsigned char> stateful_chain_cache((HSF + 1) * L * W * N);
-        unsigned char* adrs = new unsigned char[32]();
-
-        SHA256_CTX hash_ctx;
-        SHA256_Init(&hash_ctx);
-
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
-
-        std::vector<unsigned char> endpoints(L * N);
-        setLayerAddress(adrs, 0);
-        setTreeAddress(adrs, 0, 0);
+        std::vector<unsigned char> stateful_chain_starts((HSF + 1) * L * N);
         for (uint32_t q = 1; q <= HSF + 1; q++)
         {
-            size_t chain_cache_offset = stateful_chain_cache_offset(q, 0, 0);
-            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, q, true, stateful_chain_cache.data() + chain_cache_offset);
-
-            for (uint32_t i = 0; i < L; i++)
-            {
-                for (uint32_t step = 0; step < W; step++)
-                {
-                    size_t cache_offset = stateful_chain_cache_offset(q, i, step);
-                    auto digest = sha3_256_digest(stateful_chain_cache.data() + cache_offset, N);
-                    memcpy(
-                        public_material.stateful_chain_commitments.data() + stateful_chain_commitment_offset(q, i, step),
-                        digest.data(),
-                        digest.size());
-                }
-
-                size_t endpoint_offset = stateful_chain_cache_offset(q, i, W - 1);
-                memcpy(endpoints.data() + i * N, stateful_chain_cache.data() + endpoint_offset, N);
-                memcpy(
-                    public_material.stateful_endpoints.data() + stateful_endpoint_offset(q, i),
-                    endpoints.data() + i * N,
-                    N);
-            }
+            derive_wots_start_share_batch(
+                sk_seed,
+                pk_seed,
+                q,
+                true,
+                stateful_chain_starts.data() + static_cast<size_t>(q - 1) * L * N);
         }
 
-        delete[] adrs;
+        return derive_stateful_setup_public_material_from_chain_starts(
+            stateful_chain_starts.data(),
+            pk_seed,
+            stateful_chain_cache_out);
+    }
 
-        if (stateful_chain_cache_out != nullptr)
+    StatefulSetupPublicMaterial derive_stateful_setup_public_material_from_share_seeds(
+        const unsigned char* lhs_wots_start_share_seed,
+        const unsigned char* rhs_wots_start_share_seed,
+        const unsigned char* pk_seed,
+        std::vector<unsigned char>* stateful_chain_cache_out)
+    {
+        std::vector<unsigned char> stateful_chain_starts((HSF + 1) * L * N);
+        std::vector<unsigned char> lhs_starts(L * N);
+        std::vector<unsigned char> rhs_starts(L * N);
+
+        for (uint32_t q = 1; q <= HSF + 1; q++)
         {
-            *stateful_chain_cache_out = std::move(stateful_chain_cache);
+            derive_wots_start_share_batch(
+                lhs_wots_start_share_seed,
+                pk_seed,
+                q,
+                true,
+                lhs_starts.data());
+            derive_wots_start_share_batch(
+                rhs_wots_start_share_seed,
+                pk_seed,
+                q,
+                true,
+                rhs_starts.data());
+            xor_bytes(
+                lhs_starts.data(),
+                rhs_starts.data(),
+                lhs_starts.size(),
+                stateful_chain_starts.data() + static_cast<size_t>(q - 1) * L * N);
         }
 
-        return public_material;
+        return derive_stateful_setup_public_material_from_chain_starts(
+            stateful_chain_starts.data(),
+            pk_seed,
+            stateful_chain_cache_out);
     }
 
     std::array<unsigned char, N> derive_top_stateless_leaf_from_endpoints(
@@ -220,36 +358,57 @@ namespace MPC
         const unsigned char* sk_seed,
         const unsigned char* pk_seed)
     {
-        std::vector<unsigned char> top_stateless_leaves((1u << H_PRIME) * N);
-        std::vector<unsigned char> stateless_chain_cache(L * W * N);
-        std::vector<unsigned char> endpoints(L * N);
-
-        unsigned char* adrs = new unsigned char[32]();
-        SHA256_CTX hash_ctx;
-        SHA256_Init(&hash_ctx);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
-
-        setLayerAddress(adrs, D - 1);
-        setTreeAddress(adrs, 0, 0);
+        std::vector<unsigned char> top_stateless_chain_starts(
+            static_cast<size_t>(1u << H_PRIME) * L * N);
         for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
         {
-            WOTS_C::wots_chain_cache(sk_seed, hash_ctx, adrs, idx, false, stateless_chain_cache.data());
-            for (uint32_t i = 0; i < L; i++)
-            {
-                memcpy(endpoints.data() + i * N, stateless_chain_cache.data() + (i * W + (W - 1)) * N, N);
-            }
-
-            const auto leaf = derive_top_stateless_leaf_from_endpoints(
-                endpoints.data(),
+            derive_wots_start_share_batch(
+                sk_seed,
                 pk_seed,
-                idx);
-            memcpy(top_stateless_leaves.data() + idx * N, leaf.data(), N);
+                idx,
+                false,
+                top_stateless_chain_starts.data() + static_cast<size_t>(idx) * L * N);
         }
 
-        delete[] adrs;
-        return top_stateless_leaves;
+        return derive_top_stateless_leaves_from_chain_starts(
+            top_stateless_chain_starts.data(),
+            pk_seed);
+    }
+
+    std::vector<unsigned char> derive_top_stateless_leaves_from_share_seeds(
+        const unsigned char* lhs_wots_start_share_seed,
+        const unsigned char* rhs_wots_start_share_seed,
+        const unsigned char* pk_seed)
+    {
+        std::vector<unsigned char> top_stateless_chain_starts(
+            static_cast<size_t>(1u << H_PRIME) * L * N);
+        std::vector<unsigned char> lhs_starts(L * N);
+        std::vector<unsigned char> rhs_starts(L * N);
+
+        for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
+        {
+            derive_wots_start_share_batch(
+                lhs_wots_start_share_seed,
+                pk_seed,
+                idx,
+                false,
+                lhs_starts.data());
+            derive_wots_start_share_batch(
+                rhs_wots_start_share_seed,
+                pk_seed,
+                idx,
+                false,
+                rhs_starts.data());
+            xor_bytes(
+                lhs_starts.data(),
+                rhs_starts.data(),
+                lhs_starts.size(),
+                top_stateless_chain_starts.data() + static_cast<size_t>(idx) * L * N);
+        }
+
+        return derive_top_stateless_leaves_from_chain_starts(
+            top_stateless_chain_starts.data(),
+            pk_seed);
     }
 
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
@@ -280,6 +439,9 @@ namespace MPC
 
         setLayerAddress(adrs, 0);
         setTreeAddress(adrs, 0, 0);
+        log_setup_stage_start("assemble_stateful_leaves");
+        auto stage_start = std::chrono::steady_clock::now();
+        ThrottledStageProgress leaf_progress("assemble_stateful_leaves", HSF + 1, "q");
         for (uint32_t q = 1; q <= HSF + 1; q++)
         {
             auto leaf = WOTS_C::wots_public_key_from_endpoints(
@@ -290,34 +452,70 @@ namespace MPC
                 true);
             memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
             delete[] leaf;
+            leaf_progress.increment();
         }
+        leaf_progress.finish();
+        log_setup_stage_finish(
+            "assemble_stateful_leaves",
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count());
 
+        log_setup_stage_start("assemble_sf_root");
+        stage_start = std::chrono::steady_clock::now();
         auto sf = UXMSS::uxmss_root_from_leaves(artifacts.stateful_leaves.data(), hash_ctx, adrs);
         memcpy(artifacts.sf.data(), sf, N);
         delete[] sf;
+        log_setup_stage_finish(
+            "assemble_sf_root",
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count());
 
+        log_setup_stage_start("assemble_stateful_auth_cache");
+        stage_start = std::chrono::steady_clock::now();
+        ThrottledStageProgress auth_progress(
+            "assemble_stateful_auth_cache",
+            HSF + 1,
+            "q");
         for (uint32_t q = 1; q <= HSF + 1; q++)
         {
             auto auth = UXMSS::uxmss_auth_path_from_leaves(artifacts.stateful_leaves.data(), hash_ctx, adrs, q);
             memcpy(artifacts.stateful_auth_cache.data() + stateful_auth_cache_offset(q), auth, stateful_auth_length(q) * N);
             delete[] auth;
+            auth_progress.increment();
         }
+        auth_progress.finish();
+        log_setup_stage_finish(
+            "assemble_stateful_auth_cache",
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count());
 
         setLayerAddress(adrs, D - 1);
         setTreeAddress(adrs, 0, 0);
+        log_setup_stage_start("assemble_sl_root");
+        stage_start = std::chrono::steady_clock::now();
         auto sl = XMSS::xmss_root_from_leaves(artifacts.top_stateless_leaves.data(), hash_ctx, adrs, H_PRIME);
         memcpy(artifacts.sl.data(), sl, N);
         delete[] sl;
+        log_setup_stage_finish(
+            "assemble_sl_root",
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count());
 
         memcpy(artifacts.pk.seed.data(), pk_seed, N);
 
         setLayerAddress(adrs, 0);
         setTreeAddress(adrs, 0, 0);
         setTypeAndClear(adrs, ROOT);
+        log_setup_stage_start("assemble_final_root");
+        stage_start = std::chrono::steady_clock::now();
         auto root_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
         root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sf.data(), N);
         root_ctx = HASH::sha256_add_to_ctx(root_ctx, artifacts.sl.data(), N);
         HASH::sha256_finalize(root_ctx, artifacts.pk.root.data());
+        log_setup_stage_finish(
+            "assemble_final_root",
+            std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - stage_start).count());
 
         delete[] adrs;
         return artifacts;

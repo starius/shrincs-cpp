@@ -37,6 +37,20 @@ namespace MPC
         uint32_t chain,
         uint32_t hash_index);
 
+    std::array<unsigned char, N> derive_wots_start_share(
+        const unsigned char* wots_start_share_seed,
+        const unsigned char* pk_seed,
+        uint32_t keypair,
+        bool stateful,
+        uint32_t chain);
+
+    void derive_wots_start_share_batch(
+        const unsigned char* wots_start_share_seed,
+        const unsigned char* pk_seed,
+        uint32_t keypair,
+        bool stateful,
+        unsigned char* out);
+
     std::array<unsigned char, 64> assemble_stateful_chain_secret_block(
         const unsigned char* secret,
         const StatefulChainHashLayout& layout);

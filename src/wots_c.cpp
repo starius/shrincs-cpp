@@ -119,6 +119,7 @@ namespace WOTS_C
         (void)wots_pk;
         (void)h_msg_type;
 
+        std::vector<unsigned char> starts(L * N);
         for (uint32_t i = 0; i < L; i++)
         {
             setTypeAndClear(adrs, wots_prf_type);
@@ -130,6 +131,30 @@ namespace WOTS_C
 
             unsigned char current[N];
             sha256_finalize(ctx, current);
+            memcpy(starts.data() + i * N, current, N);
+        }
+
+        wots_chain_cache_from_starts(starts.data(), hash_ctx, adrs, keypair, sf, out);
+    }
+
+    void wots_chain_cache_from_starts(
+        const unsigned char* starts,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        uint32_t keypair,
+        bool sf,
+        unsigned char* out)
+    {
+        uint32_t wots_hash, wots_pk, wots_prf_type, h_msg_type;
+        resolve_wots_types(sf, wots_hash, wots_pk, wots_prf_type, h_msg_type);
+        (void)wots_pk;
+        (void)wots_prf_type;
+        (void)h_msg_type;
+
+        for (uint32_t i = 0; i < L; i++)
+        {
+            unsigned char current[N];
+            memcpy(current, starts + static_cast<size_t>(i) * N, N);
             memcpy(out + (i * W) * N, current, N);
 
             setTypeAndClear(adrs, wots_hash);

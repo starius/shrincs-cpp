@@ -25,6 +25,15 @@ extract_metric() {
   printf '%s' "${value}"
 }
 
+emit_setup_metrics() {
+  local prefix="$1"
+  local output="$2"
+  echo "${prefix}setup_total_ms_reported=$(extract_metric "${output}" 'setup_total_ms')"
+  echo "${prefix}stateful_wots_ms=$(extract_metric "${output}" 'stateful_wots_ms')"
+  echo "${prefix}top_stateless_wots_ms=$(extract_metric "${output}" 'top_stateless_wots_ms')"
+  echo "${prefix}public_assembly_ms=$(extract_metric "${output}" 'public_assembly_ms')"
+}
+
 ensure_libote_silent
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_prf_msg_gmw" \
@@ -157,21 +166,24 @@ echo "warm_avg_total_network_bytes_range_estimate=$((LEAF_WARM_AVG_TOTAL_BYTES *
 
 echo '== setup =='
 SETUP_COLD_DIR='/tmp/mpc-libote-bench-setup-cold'
+SETUP_COLD_OUT_FILE='/tmp/mpc-libote-setup-cold.out'
 rm -rf "${SETUP_COLD_DIR}"
 SETUP_START=$(date +%s%3N)
-"${SIM_BIN}" setup "${SETUP_COLD_DIR}" >/tmp/mpc-libote-setup-cold.out
+"${SIM_BIN}" setup "${SETUP_COLD_DIR}" >"${SETUP_COLD_OUT_FILE}"
 SETUP_END=$(date +%s%3N)
 SETUP_COLD_TOTAL=$((SETUP_END - SETUP_START))
 echo "cold_total_ms=${SETUP_COLD_TOTAL}"
+emit_setup_metrics "cold_" "$(cat "${SETUP_COLD_OUT_FILE}")"
 
 SETUP_SUM=0
 SETUP_MIN=''
 SETUP_MAX=0
 for i in $(seq 1 "${ITERS}"); do
   STATE_DIR="/tmp/mpc-libote-bench-setup-warm-${i}"
+  SETUP_OUT_FILE="/tmp/mpc-libote-setup-warm-${i}.out"
   rm -rf "${STATE_DIR}"
   START=$(date +%s%3N)
-  "${SIM_BIN}" setup "${STATE_DIR}" >/tmp/mpc-libote-setup.out
+  "${SIM_BIN}" setup "${STATE_DIR}" >"${SETUP_OUT_FILE}"
   END=$(date +%s%3N)
   ELAPSED=$((END - START))
   SETUP_SUM=$((SETUP_SUM + ELAPSED))
@@ -182,6 +194,7 @@ for i in $(seq 1 "${ITERS}"); do
     SETUP_MAX=${ELAPSED}
   fi
   echo "warm_run=${i} total_ms=${ELAPSED}"
+  emit_setup_metrics "warm_run_${i}_" "$(cat "${SETUP_OUT_FILE}")"
 done
 echo "warm_avg_total_ms=$((SETUP_SUM / ITERS))"
 echo "warm_min_total_ms=${SETUP_MIN}"

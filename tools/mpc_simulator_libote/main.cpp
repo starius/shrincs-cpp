@@ -72,7 +72,9 @@ namespace
         uint32_t q,
         const std::vector<unsigned char>& message)
     {
-        auto combined = MPC::combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
+        auto combined = MPC::combine_dealerless_secret_shares(
+            setup.party0.secret_shares,
+            setup.party1.secret_shares);
         std::array<unsigned char, N> pk_seed{};
         std::memcpy(pk_seed.data(), setup.public_artifacts.pk.seed.data(), N);
         const auto r = prf_msg_reference(combined.sk_prf, pk_seed, message);
@@ -156,6 +158,12 @@ int main(int argc, char** argv)
             std::cout << "backend=SilentOtTriple_GMW\n";
             std::cout << "directory=" << directory.string() << "\n";
             std::cout << "key_id=" << setup.key_id << "\n";
+            std::cout << "sample_secret_shares_ms=" << setup.metrics.sample_secret_shares_ms << "\n";
+            std::cout << "commitment_check_ms=" << setup.metrics.commitment_check_ms << "\n";
+            std::cout << "stateful_wots_ms=" << setup.metrics.stateful_wots_ms << "\n";
+            std::cout << "top_stateless_wots_ms=" << setup.metrics.top_stateless_wots_ms << "\n";
+            std::cout << "public_assembly_ms=" << setup.metrics.public_assembly_ms << "\n";
+            std::cout << "setup_total_ms=" << setup.metrics.total_ms << "\n";
             std::cout << "pk_seed=" << MPC::bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
             std::cout << "pk_root=" << MPC::bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";
             return 0;

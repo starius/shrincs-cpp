@@ -71,21 +71,23 @@ namespace MPC
         }
     }
 
-    DealerlessSeedShares sample_dealerless_seed_shares()
+    DealerlessSecretShares sample_dealerless_secret_shares()
     {
-        DealerlessSeedShares shares;
-        SHRINCS::generate_random_bytes(shares.seed_share.data(), shares.seed_share.size());
+        DealerlessSecretShares shares;
+        SHRINCS::generate_random_bytes(
+            shares.wots_start_share_seed.data(),
+            shares.wots_start_share_seed.size());
         SHRINCS::generate_random_bytes(shares.prf_share.data(), shares.prf_share.size());
         SHRINCS::generate_random_bytes(shares.pk_seed_share.data(), shares.pk_seed_share.size());
 
         return shares;
     }
 
-    DealerlessSeedCommitment commit_dealerless_seed_shares(const DealerlessSeedShares& shares)
+    DealerlessSecretCommitment commit_dealerless_secret_shares(const DealerlessSecretShares& shares)
     {
-        DealerlessSeedCommitment commitment;
+        DealerlessSecretCommitment commitment;
         std::array<unsigned char, 3 * N> serialized;
-        memcpy(serialized.data(), shares.seed_share.data(), N);
+        memcpy(serialized.data(), shares.wots_start_share_seed.data(), N);
         memcpy(serialized.data() + N, shares.prf_share.data(), N);
         memcpy(serialized.data() + 2 * N, shares.pk_seed_share.data(), N);
         sha3_256(serialized.data(), serialized.size(), commitment.digest.data());
@@ -93,19 +95,22 @@ namespace MPC
         return commitment;
     }
 
-    void verify_dealerless_seed_commitment(const DealerlessSeedShares& shares, const DealerlessSeedCommitment& commitment)
+    void verify_dealerless_secret_commitment(
+        const DealerlessSecretShares& shares,
+        const DealerlessSecretCommitment& commitment)
     {
-        auto recomputed = commit_dealerless_seed_shares(shares);
+        auto recomputed = commit_dealerless_secret_shares(shares);
         if (recomputed.digest != commitment.digest)
         {
-            throw std::runtime_error("Dealerless seed commitment mismatch");
+            throw std::runtime_error("Dealerless secret commitment mismatch");
         }
     }
 
-    CombinedSeeds combine_dealerless_seed_shares(const DealerlessSeedShares& lhs, const DealerlessSeedShares& rhs)
+    CombinedSecrets combine_dealerless_secret_shares(
+        const DealerlessSecretShares& lhs,
+        const DealerlessSecretShares& rhs)
     {
-        CombinedSeeds combined;
-        xor_buffers(lhs.seed_share.data(), rhs.seed_share.data(), N, combined.sk_seed.data());
+        CombinedSecrets combined;
         xor_buffers(lhs.prf_share.data(), rhs.prf_share.data(), N, combined.sk_prf.data());
         xor_buffers(lhs.pk_seed_share.data(), rhs.pk_seed_share.data(), N, combined.pk_seed.data());
 
