@@ -15,7 +15,8 @@ This work has two deliverables:
 
 The current stateless signer does this:
 
-1. compute `R` inside `fors_grind(...)` by calling `prf_msg(sk_prf, ...)`;
+1. for a trial counter `ctr`, compute a candidate `R` inside
+   `fors_grind(...)` by calling `prf_msg(sk_prf, ..., ctr)`;
 2. hash `(R, pk_seed, pk_root, message)` to a 32-byte FORS digest;
 3. parse `K` FORS indices of `A` bits each;
 4. accept only digests with `indices[K - 1] == 0`;
@@ -31,12 +32,20 @@ Code references:
 
 Important consequence:
 
+- `ctr` is used only in step 1, when generating the candidate `R`;
+- once `R` is fixed for that `ctr`, steps 2 to 4 are ordinary public digest
+  and checking work for that candidate;
+- one trial therefore costs:
+  - one `prf_msg(...)` evaluation;
+  - one public hash of `(R, pk_seed, pk_root, message)`;
+  - one `fors_msg_to_indices(...)` parse and the `indices[K - 1] == 0`
+    check;
 - the acceptance event is `indices[K - 1] == 0`;
 - that is a `2^-A = 2^-22` event;
 - expected grind count is about `2^22 = 4,194,304` trials.
 
-That is already expensive in cleartext and completely unrealistic if every
-trial requires secret MPC work.
+That is already expensive in cleartext and completely unrealistic if the
+`prf_msg(...)` call in every trial requires secret MPC work.
 
 ## Fresh Safety Analysis
 
@@ -111,6 +120,11 @@ Design:
 
 Properties:
 
+- `ctr` again only selects the candidate `R`;
+- each trial is then fully public:
+  - one public candidate-`R` derivation;
+  - one public digest hash;
+  - one public parse/check step;
 - no MPC in the grind loop;
 - no verifier change;
 - no signature-size change;
