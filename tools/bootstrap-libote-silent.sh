@@ -2,8 +2,6 @@
 set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-REMOTE="${SHRINCS_REMOTE:-shrinks-dev}"
-REMOTE_DIR="${SHRINCS_REMOTE_DIR:-/root/shrincs-cpp}"
 PARALLEL="${MPC_BUILD_PARALLEL:-2}"
 
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" ]]; then
@@ -11,38 +9,35 @@ if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" ]]; then
   exit 1
 fi
 
-rsync -az --delete \
-  "${ROOT_DIR}/.sources/libOTe/" \
-  "${REMOTE}:${REMOTE_DIR}/.sources/libOTe/"
+cd "${ROOT_DIR}/.sources/libOTe"
 
-ssh "${REMOTE}" "
-  set -euo pipefail
-  cd '${REMOTE_DIR}/.sources/libOTe'
-  if [[ ! -d out/coproto/.git ]]; then
-    coproto_meta=\"\$(python3 - <<'PY'
+if [[ ! -d out/coproto/.git ]]; then
+  coproto_meta="$(python3 - <<'PY'
 from pathlib import Path
 import re
 
 text = Path('cryptoTools/thirdparty/getCoproto.cmake').read_text()
-repo = re.search(r'^\\s*set\\(GIT_REPOSITORY\\s+\"([^\"]+)\"\\)', text, re.MULTILINE)
-tag = re.search(r'^\\s*set\\(GIT_TAG\\s+\"([^\"]+)\"\\s*\\)', text, re.MULTILINE)
+repo = re.search(r'^\s*set\(GIT_REPOSITORY\s+"([^"]+)"\)', text, re.MULTILINE)
+tag = re.search(r'^\s*set\(GIT_TAG\s+"([^"]+)"\s*\)', text, re.MULTILINE)
 if repo is None or tag is None:
     raise SystemExit('failed to parse coproto repo/tag')
 
 print(repo.group(1))
 print(tag.group(1))
 PY
-)\"
-    coproto_repo=\"\$(printf '%s\n' \"\${coproto_meta}\" | sed -n '1p')\"
-    coproto_tag=\"\$(printf '%s\n' \"\${coproto_meta}\" | sed -n '2p')\"
-    git clone \"\${coproto_repo}\" out/coproto
-    if ! git -C out/coproto show-ref --tags \"\${coproto_tag}\" --quiet; then
-      git -C out/coproto fetch >/dev/null
-    fi
-    git -C out/coproto checkout \"\${coproto_tag}\" >/dev/null
+)"
+  coproto_repo="$(printf '%s\n' "${coproto_meta}" | sed -n '1p')"
+  coproto_tag="$(printf '%s\n' "${coproto_meta}" | sed -n '2p')"
+  git clone "${coproto_repo}" out/coproto
+  if ! git -C out/coproto show-ref --tags "${coproto_tag}" --quiet; then
+    git -C out/coproto fetch >/dev/null
   fi
-  python3 - <<'PY'
+  git -C out/coproto checkout "${coproto_tag}" >/dev/null
+fi
+
+python3 - <<'PY'
 from pathlib import Path
+
 
 def replace_once(path_str, needle, replacement, marker):
     path = Path(path_str)
@@ -155,7 +150,7 @@ replace_once(
     ),
     (
         'add_subdirectory(libOTe)\r\n'
-        'option(LIBOTE_BUILD_TESTS \"Build libOTe upstream tests\" ON)\r\n'
+        'option(LIBOTE_BUILD_TESTS "Build libOTe upstream tests" ON)\r\n'
         'if(LIBOTE_BUILD_TESTS)\r\n'
         '\tadd_subdirectory(libOTe_Tests)\r\n'
         'endif()\r\n'
@@ -163,7 +158,7 @@ replace_once(
         '#############################################\r\n'
         '#              Build Frontend               #\r\n'
         '#############################################\r\n'
-        'option(LIBOTE_BUILD_FRONTEND \"Build libOTe upstream frontend examples\" ON)\r\n'
+        'option(LIBOTE_BUILD_FRONTEND "Build libOTe upstream frontend examples" ON)\r\n'
         'if(LIBOTE_BUILD_FRONTEND)\r\n'
         '\tadd_subdirectory(frontend)\r\n'
         'endif()\r\n'
@@ -175,15 +170,15 @@ replace_once(
     'cmake/install.cmake',
     (
         'set(exportLibs \n'
-        '    \"libOTe;libOTe_Tests;\")\n'
+        '    "libOTe;libOTe_Tests;")\n'
     ),
     (
-        'set(exportLibs \"libOTe;\")\n'
+        'set(exportLibs "libOTe;")\n'
         'if(LIBOTE_BUILD_TESTS)\n'
-        '    set(exportLibs \"\${exportLibs}libOTe_Tests;\")\n'
+        '    set(exportLibs "${exportLibs}libOTe_Tests;")\n'
         'endif()\n'
     ),
-    'set(exportLibs \"libOTe;\")',
+    'set(exportLibs "libOTe;")',
 )
 
 replace_once(
@@ -191,17 +186,17 @@ replace_once(
     (
         '# install test headers\n'
         'install(\n'
-        '    DIRECTORY \${CMAKE_CURRENT_LIST_DIR}/../libOTe_Tests/ \n'
-        '    DESTINATION \${CMAKE_INSTALL_INCLUDEDIR}/libOTe_Tests \n'
-        '    FILES_MATCHING PATTERN \"*.h\")\n'
+        '    DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/../libOTe_Tests/ \n'
+        '    DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/libOTe_Tests \n'
+        '    FILES_MATCHING PATTERN "*.h")\n'
     ),
     (
         'if(LIBOTE_BUILD_TESTS)\n'
         '    # install test headers\n'
         '    install(\n'
-        '        DIRECTORY \${CMAKE_CURRENT_LIST_DIR}/../libOTe_Tests/ \n'
-        '        DESTINATION \${CMAKE_INSTALL_INCLUDEDIR}/libOTe_Tests \n'
-        '        FILES_MATCHING PATTERN \"*.h\")\n'
+        '        DIRECTORY ${CMAKE_CURRENT_LIST_DIR}/../libOTe_Tests/ \n'
+        '        DESTINATION ${CMAKE_INSTALL_INCLUDEDIR}/libOTe_Tests \n'
+        '        FILES_MATCHING PATTERN "*.h")\n'
         'endif()\n'
     ),
     'if(LIBOTE_BUILD_TESTS)\n    # install test headers',
@@ -216,11 +211,11 @@ replace_once(
     ),
     (
         'add_subdirectory(cryptoTools)\r\n'
-        'option(CRYPTOTOOLS_BUILD_TESTS \"Build cryptoTools upstream tests\" ON)\r\n'
+        'option(CRYPTOTOOLS_BUILD_TESTS "Build cryptoTools upstream tests" ON)\r\n'
         'if(CRYPTOTOOLS_BUILD_TESTS)\r\n'
         '    add_subdirectory(tests_cryptoTools)\r\n'
         'endif()\r\n'
-        'option(CRYPTOTOOLS_BUILD_FRONTEND \"Build cryptoTools upstream frontend examples\" ON)\r\n'
+        'option(CRYPTOTOOLS_BUILD_FRONTEND "Build cryptoTools upstream frontend examples" ON)\r\n'
         'if(CRYPTOTOOLS_BUILD_FRONTEND)\r\n'
         '    add_subdirectory(frontend_cryptoTools)\r\n'
         'endif()\r\n'
@@ -234,22 +229,22 @@ replace_once(
         '# install library\n'
         'install(\n'
         '    TARGETS cryptoTools tests_cryptoTools\n'
-        '    DESTINATION \${CMAKE_INSTALL_LIBDIR}\n'
+        '    DESTINATION ${CMAKE_INSTALL_LIBDIR}\n'
         '    EXPORT cryptoToolsTargets)\n'
     ),
     (
-        'set(cryptoToolsExportTargets \"cryptoTools\")\n'
+        'set(cryptoToolsExportTargets "cryptoTools")\n'
         'if(CRYPTOTOOLS_BUILD_TESTS)\n'
-        '    set(cryptoToolsExportTargets \"\${cryptoToolsExportTargets};tests_cryptoTools\")\n'
+        '    set(cryptoToolsExportTargets "${cryptoToolsExportTargets};tests_cryptoTools")\n'
         'endif()\n'
         '\n'
         '# install library\n'
         'install(\n'
-        '    TARGETS \${cryptoToolsExportTargets}\n'
-        '    DESTINATION \${CMAKE_INSTALL_LIBDIR}\n'
+        '    TARGETS ${cryptoToolsExportTargets}\n'
+        '    DESTINATION ${CMAKE_INSTALL_LIBDIR}\n'
         '    EXPORT cryptoToolsTargets)\n'
     ),
-    'set(cryptoToolsExportTargets \"cryptoTools\")',
+    'set(cryptoToolsExportTargets "cryptoTools")',
 )
 
 replace_once(
@@ -257,17 +252,17 @@ replace_once(
     (
         '# tests_cryptoTools headers\n'
         'install(\n'
-        '    DIRECTORY \"\${CMAKE_CURRENT_LIST_DIR}/../tests_cryptoTools\"\n'
-        '    DESTINATION \"\${CMAKE_INSTALL_INCLUDEDIR}/\"\n'
-        '    FILES_MATCHING PATTERN \"*.h\")\n'
+        '    DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../tests_cryptoTools"\n'
+        '    DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/"\n'
+        '    FILES_MATCHING PATTERN "*.h")\n'
     ),
     (
         'if(CRYPTOTOOLS_BUILD_TESTS)\n'
         '    # tests_cryptoTools headers\n'
         '    install(\n'
-        '        DIRECTORY \"\${CMAKE_CURRENT_LIST_DIR}/../tests_cryptoTools\"\n'
-        '        DESTINATION \"\${CMAKE_INSTALL_INCLUDEDIR}/\"\n'
-        '        FILES_MATCHING PATTERN \"*.h\")\n'
+        '        DIRECTORY "${CMAKE_CURRENT_LIST_DIR}/../tests_cryptoTools"\n'
+        '        DESTINATION "${CMAKE_INSTALL_INCLUDEDIR}/"\n'
+        '        FILES_MATCHING PATTERN "*.h")\n'
         'endif()\n'
     ),
     'if(CRYPTOTOOLS_BUILD_TESTS)\n    # tests_cryptoTools headers',
@@ -276,35 +271,37 @@ replace_once(
 patch_get_coproto_cmake('cryptoTools/thirdparty/getCoproto.cmake')
 patch_coproto_cmakelists('out/coproto/CMakeLists.txt')
 PY
-  rm -rf '${REMOTE_DIR}/.deps/libote-silent'
-  rm -rf out/build/linux out/install/linux
-  python3 build.py --par='${PARALLEL}' --install='${REMOTE_DIR}/.deps/libote-silent' \
-    -DLIBOTE_BUILD_TESTS=OFF \
-    -DLIBOTE_BUILD_FRONTEND=OFF \
-    -DCRYPTOTOOLS_BUILD_TESTS=OFF \
-    -DCRYPTOTOOLS_BUILD_FRONTEND=OFF \
-    -DCOPROTO_BUILD_TESTS=OFF \
-    -DCOPROTO_BUILD_FRONTEND=OFF \
-    -DMACORO_TESTS=OFF \
-    -DENABLE_PIC=OFF \
-    -DENABLE_BOOST=OFF \
-    -DENABLE_OPENSSL=OFF \
-    -DENABLE_MR_KYBER=ON \
-    -DENABLE_KOS=ON \
-    -DENABLE_SILENTOT=ON \
-    -DENABLE_IKNP=OFF \
-    -DENABLE_DELTA_KOS=OFF \
-    -DENABLE_SOFTSPOKEN_OT=OFF \
-    -DENABLE_OOS=OFF \
-    -DENABLE_KKRT=OFF \
-    -DENABLE_SILENT_VOLE=OFF \
-    -DENABLE_FOLEAGE=OFF \
-    -DENABLE_REGULAR_DPF=OFF \
-    -DENABLE_TERNARY_DPF=OFF \
-    -DENABLE_SPARSE_DPF=OFF \
-    -DFETCH_SODIUM=OFF \
-    -DFETCH_RELIC=OFF \
-    -DFETCH_BOOST=OFF
-  test -f '${REMOTE_DIR}/.deps/libote-silent/lib/liblibOTe.a'
-  test -f '${REMOTE_DIR}/.deps/libote-silent/lib/cmake/libOTe/libOTeConfig.cmake'
-"
+
+rm -rf "${ROOT_DIR}/.deps/libote-silent"
+rm -rf out/build/linux out/install/linux
+
+python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent" \
+  -DLIBOTE_BUILD_TESTS=OFF \
+  -DLIBOTE_BUILD_FRONTEND=OFF \
+  -DCRYPTOTOOLS_BUILD_TESTS=OFF \
+  -DCRYPTOTOOLS_BUILD_FRONTEND=OFF \
+  -DCOPROTO_BUILD_TESTS=OFF \
+  -DCOPROTO_BUILD_FRONTEND=OFF \
+  -DMACORO_TESTS=OFF \
+  -DENABLE_PIC=OFF \
+  -DENABLE_BOOST=OFF \
+  -DENABLE_OPENSSL=OFF \
+  -DENABLE_MR_KYBER=ON \
+  -DENABLE_KOS=ON \
+  -DENABLE_SILENTOT=ON \
+  -DENABLE_IKNP=OFF \
+  -DENABLE_DELTA_KOS=OFF \
+  -DENABLE_SOFTSPOKEN_OT=OFF \
+  -DENABLE_OOS=OFF \
+  -DENABLE_KKRT=OFF \
+  -DENABLE_SILENT_VOLE=OFF \
+  -DENABLE_FOLEAGE=OFF \
+  -DENABLE_REGULAR_DPF=OFF \
+  -DENABLE_TERNARY_DPF=OFF \
+  -DENABLE_SPARSE_DPF=OFF \
+  -DFETCH_SODIUM=OFF \
+  -DFETCH_RELIC=OFF \
+  -DFETCH_BOOST=OFF
+
+test -f "${ROOT_DIR}/.deps/libote-silent/lib/liblibOTe.a"
+test -f "${ROOT_DIR}/.deps/libote-silent/lib/cmake/libOTe/libOTeConfig.cmake"

@@ -43,21 +43,21 @@ Follow-up:
 
 - benchmark `SHRINCS_B` only after the `SHRINCS_L` path works end to end.
 
-### 3. Use `shrinks-dev` for heavy work
+### 3. Use the current checkout for heavy work
 
 Decision:
 
 - keep editing and primary sources local;
-- do builds, tests, installs, and other heavy work on `ssh shrinks-dev`.
+- do builds, tests, installs, and other heavy work directly in this checkout.
 
 Reason:
 
 - local machine is slow and shared with other work;
-- remote machine is disposable and can be provisioned freely.
+- server is disposable and can be provisioned freely.
 
 Follow-up:
 
-- add scripts/notes so remote sync/build/test is repeatable.
+- add scripts/notes so local build/test flows are repeatable.
 
 ### 4. Stay dealerless from the start
 
@@ -207,7 +207,7 @@ Reason:
 
 - it is the narrowest upstream-supported path that satisfies the current
   malicious-security and PQ-OT requirements;
-- it builds cleanly on `shrinks-dev` without dragging in `boost` or `libsodium`;
+- it builds cleanly on `this server` without dragging in `boost` or `libsodium`;
 - it is a better first integration target than starting with a custom
   `liboqs` fork before we have even proven the OT stack from this repo.
 
@@ -220,14 +220,14 @@ Follow-up:
 
 Decision:
 
-- add a standalone `tools/mpc_ot_smoke` target and a remote runner before
+- add a standalone `tools/mpc_ot_smoke` target and a local runner before
   wiring any of the OT stack into `secure_kernels`.
 
 Reason:
 
 - it separates "does this dependency stack actually build, link, and run from
   our repo?" from the much harder problem of designing a secure `prf_msg` 2PC;
-- it gives a repeatable remote check for the chosen malicious/PQ OT substrate;
+- it gives a repeatable local check for the chosen malicious/PQ OT substrate;
 - it keeps backend integration failures easier to localize.
 
 Follow-up:
@@ -303,7 +303,7 @@ Reason:
   `SilentOtTriple` wrapper, while the underlying sender/receiver counts still
   determine a valid malicious run;
 - this was the only blocker remaining after:
-  - remote compilation succeeded,
+  - local compilation succeeded,
   - and real `DefaultBaseOT` seeding was in place.
 
 Follow-up:
@@ -387,23 +387,23 @@ Follow-up:
 - if the libOTe path becomes the preferred developer workflow later, consider a
   single CLI with explicit backend selection at build or runtime.
 
-### 20. Add a one-shot remote smoke for the libOTe simulator CLI
+### 20. Add a one-shot local smoke for the libOTe simulator CLI
 
 Decision:
 
-- add a dedicated `remote-mpc-simulator-libote-smoke.sh` script that builds the
+- add a dedicated `mpc-simulator-libote-smoke.sh` script that builds the
   libOTe simulator once and then runs:
   - `setup`,
   - `inspect`,
   - `sign`,
   - `verify`
-  in one remote session.
+  in one local shell session.
 
 Reason:
 
 - it validates the real user-facing CLI flow, not just the underlying backend
   spike;
-- it avoids repeatedly rebuilding the same target across four separate remote
+- it avoids repeatedly rebuilding the same target across four separate local
   invocations;
 - it is a better regression check for future CLI/tooling work than relying on
   ad hoc manual commands.
@@ -419,7 +419,7 @@ Follow-up:
 Decision:
 
 - extend `mpc_simulator_libote` itself with `wrong-share-burn`, and add a
-  dedicated remote fault runner around that main CLI.
+  dedicated local fault runner around that main CLI.
 
 Reason:
 
@@ -436,25 +436,25 @@ Follow-up:
 - if more fault modes are added later, prefer separate subcommands or scripts
   over making `sign` itself polymorphic.
 
-### 22. Treat the first remote benchmark pass as smoke, not a stable claim
+### 22. Treat the first local benchmark pass as smoke, not a stable claim
 
 Decision:
 
-- add a dedicated `remote-mpc-libote-bench.sh` runner now, but treat its first
+- add a dedicated `mpc-libote-bench.sh` runner now, but treat its first
   numbers as exploratory smoke data rather than final performance claims.
 
 Reason:
 
-- the initial `shrinks-dev` run produced stable-looking `prf_msg` and setup
+- the initial `this server` run produced stable-looking `prf_msg` and setup
   numbers, but stateful sign latency varied sharply across two consecutive runs;
 - that is enough to catch obvious regressions and confirm order of magnitude,
   but not enough to claim the one-minute target is comfortably met with margin;
 - benchmark methodology needs to distinguish build cost, warmup effects, and
-  remote-host noise before the numbers are relied upon heavily.
+  server-load noise before the numbers are relied upon heavily.
 
 Follow-up:
 
-- rerun with larger sample counts and controlled remote load;
+- rerun with larger sample counts and controlled background load;
 - separate warm/cold runtime measurements;
 - add network-volume reporting before treating the performance section as
   complete.
@@ -654,7 +654,7 @@ Follow-up:
   the mask consistently rather than open-coding the left/right byte split each
   time.
 
-### 31. Widen the hybrid offline backend behind an explicit remote config knob
+### 31. Widen the hybrid offline backend behind an explicit config knob
 
 Decision:
 
@@ -668,12 +668,12 @@ Reason:
   wider real offline range without forcing every default smoke/benchmark run to
   pay for it;
 - using an explicit knob keeps the validated `q=1` baseline available as the
-  control case while making it easy to exercise `q=2+` remotely.
+  control case while making it easy to exercise `q=2+` locally.
 
 Follow-up:
 
-- keep forwarding this knob through the remote simulator/benchmark scripts so
-  widened runs stay reproducible on `shrinks-dev`;
+- keep forwarding this knob through the local simulator/benchmark scripts so
+  widened runs stay reproducible on `this server`;
 - if a wider range becomes the normal path later, promote the knob into a more
   visible CLI/config surface instead of leaving it as an env-only switch.
 
@@ -694,7 +694,7 @@ Reason:
 Follow-up:
 
 - extend this class further if needed to cover malformed reservation lines and
-  repeated key metadata through the remote operator-facing scripts, not just the
+  repeated key metadata through the local operator-facing scripts, not just the
   in-process unit tests.
 
 ### 33. Close the remaining malformed-log operator faults
@@ -702,7 +702,7 @@ Follow-up:
 Decision:
 
 - extend malformed-log hardening to cover malformed reservation lines and
-  repeated key metadata in both the unit tests and the remote libOTe fault
+  repeated key metadata in both the unit tests and the libOTe fault
   runner.
 
 Reason:
@@ -714,14 +714,14 @@ Reason:
 Follow-up:
 
 - if future parser checks are added, mirror them in both the in-process tests
-  and the remote fault runner so the CLI coverage does not lag behind the local
+  and the local fault runner so the CLI coverage does not lag behind the local
   simulator coverage.
 
-### 34. Separate cold and warm remote libOTe benchmarks and record network bytes
+### 34. Separate cold and warm libOTe benchmarks and record network bytes
 
 Decision:
 
-- make the remote libOTe benchmark runner report one cold run, `N` warm runs,
+- make the libOTe benchmark runner report one cold run, `N` warm runs,
   and real loopback byte counts from the libOTe sockets for `prf_msg` and the
   standalone stateful leaf batch.
 
@@ -741,13 +741,13 @@ Follow-up:
 
 Decision:
 
-- validate `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4` through the remote smoke path and
+- validate `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4` through the local smoke path and
   a one-warm-sample benchmark, but do not promote it to the comfortable routine
   widened-validation band yet.
 
 Reason:
 
-- `q<=4` still works end-to-end on `shrinks-dev`;
+- `q<=4` still works end-to-end on `this server`;
 - but warm setup is about `60760 ms` there, with derived offline leaf traffic
   about `230397056` bytes, which puts it effectively on the current one-minute
   boundary.
@@ -759,28 +759,28 @@ Follow-up:
 - if widening resumes, validate from `q<=4` outward instead of pretending the
   branch still has no data above `q<=2`.
 
-### 36. Trim the remote `libOTe` silent bootstrap to library-only targets
+### 36. Trim the local `libOTe` silent bootstrap to library-only targets
 
 Decision:
 
-- keep `tools/remote-bootstrap-libote-silent.sh` pre-cloning the pinned
+- keep `tools/bootstrap-libote-silent.sh` pre-cloning the pinned
   `coproto` checkout and patching upstream `libOTe` / `cryptoTools` /
-  `coproto` CMake files on the remote so `*_BUILD_TESTS=OFF` and
+  `coproto` CMake files in the working tree so `*_BUILD_TESTS=OFF` and
   `*_BUILD_FRONTEND=OFF` actually take effect during the silent install.
 
 Reason:
 
-- on 2026-04-11, `./tools/remote-bootstrap-libote-silent.sh` completed on
-  `shrinks-dev` without building `coproto/tests`, `coproto/frontend`,
+- on 2026-04-11, `./tools/bootstrap-libote-silent.sh` completed on
+  `this server` without building `coproto/tests`, `coproto/frontend`,
   `tests_cryptoTools`, `frontend_cryptoTools`, or `libOTe_Tests`;
-- `./tools/remote-mpc-simulator-libote-smoke.sh` still passed against that
+- `./tools/mpc-simulator-libote-smoke.sh` still passed against that
   trimmed install;
-- `./tools/remote-stateful-leaf-gmw-smoke.sh` still passed against that
+- `./tools/stateful-leaf-gmw-smoke.sh` still passed against that
   trimmed install too.
 
 Follow-up:
 
-- if this remote bootstrap path is going to stay long-term, upstream the
+- if this local bootstrap path is going to stay long-term, upstream the
   smallest safe subset of these guards or vendor a smaller dependency snapshot
   so the bootstrap script no longer relies on runtime patching;
 - trim the remaining upstream install noise, especially the `include/**/CMakeFiles`
@@ -796,7 +796,7 @@ Decision:
 
 Reason:
 
-- on 2026-04-11, a fresh-state remote setup on `shrinks-dev` completed with the
+- on 2026-04-11, a fresh-state setup on `this server` completed with the
   full `q=1..HSF+1` stateful range in about `3111 s`;
 - the resulting persisted setup produced a valid first signature and a valid
   verifier result;
@@ -807,7 +807,7 @@ Follow-up:
 
 - replace the remaining cleartext-backed top stateless `PK.sl` derivation so
   full setup, not just the stateful cache, is real MPC;
-- keep long remote setup runs durable, because full-range runs are now on the
+- keep long setup runs durable, because full-range runs are now on the
   order of tens of minutes even before `PK.sl` moves into MPC.
 
 ### 38. Use fresh libOTe PRNG seeds for every triple-generation run
@@ -846,8 +846,8 @@ Reason:
 - on 2026-04-11, the updated branch passed:
   - the cleartext reference/layout test slice,
   - reduced-range libOTe smokes at `top_xmss_leaf_range=1`, `2`, and `8`,
-  - the reduced-range remote fault runner,
-  - and one full setup run on `shrinks-dev` with
+  - the reduced-range local fault runner,
+  - and one full setup run on `this server` with
     `SHRINCS_LIBOTE_SETUP_THREADS=16`;
 - that full run finished in about `5209 s` (`1h 26m 49s`), the resulting setup
   inspected cleanly, the first signature took about `1227 ms`, and verification
@@ -859,25 +859,24 @@ Follow-up:
   so decide whether the next branch should target performance before CI;
 - keep the reduced-range knobs for stateful and top-stateless leaves because
   they are now the practical way to validate faults and quick smokes;
-- harden the long remote libOTe runner path so multi-minute / hour-scale runs do
+- harden the long libOTe runner path so multi-minute / hour-scale runs do
   not depend on manual SSH keepalive options.
 
 ## Next Implementation Steps
 
-1. Keep the long remote libOTe setup path durable enough to survive the now
+1. Keep the long libOTe setup path durable enough to survive the now
    multi-minute setup runs while the protocol work continues.
 2. Decide whether to spend the next branch on setup/sign performance before CI,
    because the first full real setup run is about `1h 26m 49s` on
-   `shrinks-dev`.
+   `this server`.
 3. Only after that choice is explicit, decide how much CI /
    developer-UX work is worth doing before the next protocol branch.
 
-## Remote Work Notes
+## Local Server Notes
 
-- Remote host: `shrinks-dev`
-- Remote path currently used: `/root/shrincs-cpp`
-- Remote path is currently an `rsync` mirror, not a git checkout
-- Installed there so far:
+- Repo path: `/root/shrincs-cpp`
+- This directory is the active git checkout
+- Expected packages:
   - `build-essential`
   - `cmake`
   - `ninja-build`
@@ -885,7 +884,6 @@ Follow-up:
   - `libssl-dev`
   - `libgtest-dev`
   - `git`
-  - `rsync`
   - pinned `liboqs` build under `/root/shrincs-cpp/.deps`
   - pinned `libOTe`/`cryptoTools`/`coproto`/`macoro` install under
     `/root/shrincs-cpp/.deps/libote-silent`

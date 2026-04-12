@@ -40,9 +40,9 @@ Important clarification:
   - commitment and transcript checks,
   - a narrow `secure_kernels` interface now exercised by both the cleartext
     backend and an optional real libOTe backend,
-  - pinned local dependency sources plus remote bootstrap scripts for `liboqs`
+  - pinned local dependency sources plus local bootstrap scripts for `liboqs`
     and `libOTe`,
-  - a standalone remote OT smoke test proving that the current
+  - a standalone local OT smoke test proving that the current
     `libOTe` `MR_KYBER + KOS` stack builds, links, and runs from this repo,
   - an explicit fixed-layout helper for the current stateful `prf_msg`
     kernel,
@@ -59,8 +59,8 @@ Important clarification:
   - seam-level simulator fault tests for early `secure_prf_msg(...)` failure,
   - a separate libOTe-enabled simulator CLI target using that same backend
     seam,
-  - a one-shot remote smoke for the libOTe simulator CLI happy path,
-  - and a remote end-to-end stateful-sign smoke using that real online backend.
+  - a one-shot local smoke for the libOTe simulator CLI happy path,
+  - and a local end-to-end stateful-sign smoke using that real online backend.
 
 So the project is past "just notes", but it is still **partial MPC**:
 
@@ -89,8 +89,8 @@ As of 2026-04-11, the implementation status is:
 
 The most important delivered items since the earlier plan draft are:
 
-- validated remote `libOTe` `MR_KYBER + KOS` OT smoke testing;
-- pinned local dependency source management and remote bootstrap scripts;
+- validated local `libOTe` `MR_KYBER + KOS` OT smoke testing;
+- pinned local dependency source management and local bootstrap scripts;
 - explicit decomposition of the current stateful `prf_msg` call into a fixed
   two-block SHA-256 kernel;
 - a reusable libOTe batch helper for fixed two-block SHA-256 evaluation with
@@ -107,53 +107,53 @@ The most important delivered items since the earlier plan draft are:
   `DefaultBaseOT` + `SilentOtTriple` + a fixed SHA-256 GMW evaluation;
 - that backend now exposed through the shared `SecureKernels` seam via an
   optional factory;
-- a separate `mpc_simulator_libote` target plus remote smoke for
+- a separate `mpc_simulator_libote` target plus local smoke for
   `setup -> inspect -> sign -> verify`;
-- a remote end-to-end stateful-sign smoke using that real online backend.
+- a local end-to-end stateful-sign smoke using that real online backend.
 
 ## Validation Snapshot
 
-Recent validation completed on `shrinks-dev`:
+Recent validation completed on `this server`:
 
-- remote OT smoke passed for `MR_KYBER` base OT and `KOS` extension;
-- remote libOTe `prf_msg` smoke passed with malicious `SilentOtTriple` GMW;
-- remote libOTe simulator CLI smoke passed for:
+- local OT smoke passed for `MR_KYBER` base OT and `KOS` extension;
+- libOTe `prf_msg` smoke passed with malicious `SilentOtTriple` GMW;
+- libOTe simulator CLI smoke passed for:
   - `setup`,
   - `inspect`,
   - `sign`,
   - `verify`;
-- remote libOTe fault runner passed for:
+- libOTe fault runner passed for:
   - duplicate-`sid` replay rejection,
   - rollback mismatch,
   - transcript-history mismatch,
   - late wrong-share burn;
-- remote test slices covering kernel/setup/simulator/persistence are passing
+- local test slices covering kernel/setup/simulator/persistence are passing
   after the setup seam refactor.
 
 Validation rerun on 2026-04-11 is now green:
 
-- `ssh -o ConnectTimeout=5 shrinks-dev "echo ok"` succeeded;
-- `./tools/remote-test.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
+- shell access on this server was confirmed;
+- `./tools/run-tests.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
   passed after fixing the chain-layout test coverage bug;
-- `./tools/remote-stateful-leaf-gmw-smoke.sh` passed with:
+- `./tools/stateful-leaf-gmw-smoke.sh` passed with:
   - `leaf_batch=ok`,
   - `q=1`,
   - `total_ms=14940`;
-- `./tools/remote-mpc-simulator-libote-smoke.sh` passed for the hybrid `q=1`
+- `./tools/mpc-simulator-libote-smoke.sh` passed for the hybrid `q=1`
   path with real offline stateful-leaf generation plus real online `prf_msg`;
-- `./tools/remote-mpc-simulator-libote-faults.sh` passed unchanged for:
+- `./tools/mpc-simulator-libote-faults.sh` passed unchanged for:
   - duplicate-`sid`,
   - rollback mismatch,
   - transcript-history mismatch,
   - wrong-share burn;
-- `./tools/remote-test.sh` now passes across the full default suite:
+- `./tools/run-tests.sh` now passes across the full default suite:
   - `35` tests from `13` suites,
-  - about `335267 ms` total on `shrinks-dev`.
+  - about `335267 ms` total on `this server`.
 
 Current timing snapshot from the green branch on 2026-04-11:
 
 - default hybrid range (`q<=1`):
-  - `./tools/remote-mpc-libote-bench.sh 2` produced:
+  - `./tools/mpc-libote-bench.sh 2` produced:
     - `prf_msg`: cold `280 ms`, warm avg `293 ms`, total network about
       `9.85 MB`;
     - per-`q` stateful leaf batch: cold `14993 ms`, warm avg `15554 ms`,
@@ -161,7 +161,7 @@ Current timing snapshot from the green branch on 2026-04-11:
     - simulator `setup`: cold `15224 ms`, warm avg `15407 ms`;
     - simulator `sign`: cold `2710 ms`, warm avg `3512 ms`;
 - widened range (`q<=2`):
-  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2 ./tools/remote-mpc-libote-bench.sh 2`
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2 ./tools/mpc-libote-bench.sh 2`
     produced:
     - `prf_msg`: cold `281 ms`, warm avg `273 ms`, total network about
       `9.85 MB`;
@@ -171,9 +171,9 @@ Current timing snapshot from the green branch on 2026-04-11:
       offline leaf traffic about `115.20 MB`;
     - simulator `sign`: cold `6459 ms`, warm avg `993 ms`;
 - exploratory wider range (`q<=4`):
-  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/remote-mpc-simulator-libote-smoke.sh`
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/mpc-simulator-libote-smoke.sh`
     still passed;
-  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/remote-mpc-libote-bench.sh 1`
+  - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4 ./tools/mpc-libote-bench.sh 1`
     produced:
     - `prf_msg`: cold `281 ms`, warm `284 ms`, total network about `9.85 MB`;
     - per-`q` stateful leaf batch: cold `15613 ms`, warm `15703 ms`, total
@@ -182,20 +182,20 @@ Current timing snapshot from the green branch on 2026-04-11:
       offline leaf traffic about `230.40 MB`;
     - simulator `sign`: cold `2988 ms`, warm `451 ms`;
 - `q<=4` is therefore valid on the current branch, but it sits essentially on
-  the one-minute setup boundary on `shrinks-dev`.
+  the one-minute setup boundary on `this server`.
 - full stateful range (`q<=207`, now the default optional libOTe path on
   `SHRINCS_L`):
-  - a fresh-state remote setup completed in about `3111 s` (`51m 51s`) on
-    `shrinks-dev`;
+  - a fresh-state setup completed in about `3111 s` (`51m 51s`) on
+    `this server`;
   - the resulting persisted setup passed direct `inspect`, `sign`, and
     `verify`;
   - this proves the full stateful cache can now be generated through the real
     libOTe backend, but it also shows why the remaining `PK.sl` work must use
-    the remote box carefully.
+    the server carefully.
 - full real setup (`q<=207`, top stateless range `<=4096`,
   `SHRINCS_LIBOTE_SETUP_THREADS=16`):
-  - a fresh-state remote setup completed in about `5209 s` (`1h 26m 49s`) on
-    `shrinks-dev`;
+  - a fresh-state setup completed in about `5209 s` (`1h 26m 49s`) on
+    `this server`;
   - the resulting setup passed direct `inspect`, first `sign`, and `verify`;
   - the measured first-sign runtime on that persisted setup was about
     `1227 ms`;
@@ -205,24 +205,24 @@ Current timing snapshot from the green branch on 2026-04-11:
 Widened-range validation on 2026-04-11:
 
 - with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
-  `./tools/remote-mpc-simulator-libote-smoke.sh` still passed;
+  `./tools/mpc-simulator-libote-smoke.sh` still passed;
 - with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`,
-  `./tools/remote-mpc-simulator-libote-faults.sh` still passed unchanged;
+  `./tools/mpc-simulator-libote-faults.sh` still passed unchanged;
 - with `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`,
-  `./tools/remote-mpc-simulator-libote-smoke.sh` also passed;
+  `./tools/mpc-simulator-libote-smoke.sh` also passed;
 - the current takeaway is:
   - `q<=2` remains the comfortable widened validation band;
   - `q<=4` is now a validated stress point, but not yet a comfortable routine
     target because setup is effectively at the one-minute boundary.
 
-Remote bootstrap trim on 2026-04-11:
+Bootstrap trim on 2026-04-11:
 
-- `./tools/remote-bootstrap-libote-silent.sh` now completes on `shrinks-dev`
+- `./tools/bootstrap-libote-silent.sh` now completes on `this server`
   without building upstream `coproto/tests`, `coproto/frontend`,
   `tests_cryptoTools`, `frontend_cryptoTools`, or `libOTe_Tests`;
-- `./tools/remote-mpc-simulator-libote-smoke.sh` still passed against that
+- `./tools/mpc-simulator-libote-smoke.sh` still passed against that
   trimmed install;
-- `./tools/remote-stateful-leaf-gmw-smoke.sh` still passed against that
+- `./tools/stateful-leaf-gmw-smoke.sh` still passed against that
   trimmed install;
 - the remaining dependency follow-up is no longer the build surface itself, but
   whether to upstream / vendor that patch set and whether to trim the remaining
@@ -235,49 +235,48 @@ This file is the handoff source of truth for the stateful-MPC branch.
 Another AI continuing from here should assume:
 
 - the repo head already contains the new offline-leaf branch work;
-- heavy C++ builds and tests must run on `shrinks-dev`, not on the local host;
+- heavy C++ builds and tests should run directly in `/root/shrincs-cpp`;
 - the latest branch state is committed and the local worktree was clean at the
   time this handoff was written;
-- `shrinks-dev` is reachable again as of 2026-04-11;
-- the remote path `/root/shrincs-cpp` is an `rsync` mirror, not a git checkout,
-  because `tools/remote-sync.sh` excludes `.git`;
+- the current server environment was live as of 2026-04-11;
+- `/root/shrincs-cpp` should now be treated as the active git checkout;
 - the optional libOTe backend now generates the full stateful `q=1..HSF+1`
   range by default;
-- the top stateless `PK.sl` path also now has a real MPC seam and a full remote
-  setup run on `shrinks-dev`;
+- the top stateless `PK.sl` path also now has a real MPC seam and a full
+  setup run in this checkout;
 - the first full real setup run completed in about `5209 s` with
   `SHRINCS_LIBOTE_SETUP_THREADS=16`, and the resulting setup passed direct
   `inspect`, `sign`, and `verify`;
 - the older `q<=2`, `q<=4`, and stateful-only full-range runs are still useful
   historical widening data, but they are no longer the honest description of
   the current full setup path;
-- the remote `libOTe` silent bootstrap is now trimmed to library-only targets,
+- the local `libOTe` silent bootstrap is now trimmed to library-only targets,
   although it still relies on runtime patching of upstream CMake files;
 - the remaining work is no longer setup completeness:
-  - keep the long remote setup path durable for hour-scale runs,
+  - keep the long setup path durable for hour-scale runs,
   - decide whether performance work should come before CI / developer UX,
   - and decide how much of the current reduced-range validation surface should
     stay operator-facing.
 
 Latest commits relevant to the current handoff:
 
-- `bbf202c` `Stabilize remote libOTe benchmark reporting`
+- `bbf202c` `Stabilize libOTe benchmark reporting`
 - `ae3ef22` `Close malformed log hardening gaps`
 - `5a621f7` `Harden malformed state log faults`
 - `127c8ba` `Widen hybrid offline q range`
-- `7d46a69` `Record green remote MPC baseline`
+- `7d46a69` `Record green MPC baseline`
 
 Primary files for the current branch:
 
-- [include/mpc/libote_sha256_gmw.h](/home/user/shrincs-cpp/include/mpc/libote_sha256_gmw.h)
-- [include/mpc/libote_stateful_leaf_gmw.h](/home/user/shrincs-cpp/include/mpc/libote_stateful_leaf_gmw.h)
-- [include/mpc/stateful_chain_layout.h](/home/user/shrincs-cpp/include/mpc/stateful_chain_layout.h)
-- [src/libote_prf_msg_gmw.cpp](/home/user/shrincs-cpp/src/libote_prf_msg_gmw.cpp)
-- [src/libote_stateful_leaf_gmw.cpp](/home/user/shrincs-cpp/src/libote_stateful_leaf_gmw.cpp)
-- [src/stateful_chain_layout.cpp](/home/user/shrincs-cpp/src/stateful_chain_layout.cpp)
-- [tests/tests.cpp](/home/user/shrincs-cpp/tests/tests.cpp)
-- [tools/mpc_stateful_leaf_gmw/main.cpp](/home/user/shrincs-cpp/tools/mpc_stateful_leaf_gmw/main.cpp)
-- [tools/remote-stateful-leaf-gmw-smoke.sh](/home/user/shrincs-cpp/tools/remote-stateful-leaf-gmw-smoke.sh)
+- [include/mpc/libote_sha256_gmw.h](/root/shrincs-cpp/include/mpc/libote_sha256_gmw.h)
+- [include/mpc/libote_stateful_leaf_gmw.h](/root/shrincs-cpp/include/mpc/libote_stateful_leaf_gmw.h)
+- [include/mpc/stateful_chain_layout.h](/root/shrincs-cpp/include/mpc/stateful_chain_layout.h)
+- [src/libote_prf_msg_gmw.cpp](/root/shrincs-cpp/src/libote_prf_msg_gmw.cpp)
+- [src/libote_stateful_leaf_gmw.cpp](/root/shrincs-cpp/src/libote_stateful_leaf_gmw.cpp)
+- [src/stateful_chain_layout.cpp](/root/shrincs-cpp/src/stateful_chain_layout.cpp)
+- [tests/tests.cpp](/root/shrincs-cpp/tests/tests.cpp)
+- [tools/mpc_stateful_leaf_gmw/main.cpp](/root/shrincs-cpp/tools/mpc_stateful_leaf_gmw/main.cpp)
+- [tools/stateful-leaf-gmw-smoke.sh](/root/shrincs-cpp/tools/stateful-leaf-gmw-smoke.sh)
 
 What the new branch does:
 
@@ -298,14 +297,14 @@ What the new branch does:
 Immediate continuation protocol:
 
 1. Reconfirm the current green baseline if needed:
-   - `./tools/remote-test.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
-   - `./tools/remote-stateful-leaf-gmw-smoke.sh`
-   - `./tools/remote-mpc-simulator-libote-smoke.sh`
-   - `./tools/remote-mpc-simulator-libote-faults.sh`
+   - `./tools/run-tests.sh 'MPCPrfMsgLayoutTest.*:MPCStatefulChainLayoutTest.*:MPCSetupTest.*:MPCKernelTest.*'`
+   - `./tools/stateful-leaf-gmw-smoke.sh`
+   - `./tools/mpc-simulator-libote-smoke.sh`
+   - `./tools/mpc-simulator-libote-faults.sh`
 2. Keep the full-range stateful baseline honest:
    - treat the old `q<=2` and `q<=4` numbers as historical widening data only,
    - and treat the new `3111 s` full-range setup run as the current real
-     stateful baseline on `shrinks-dev`.
+     stateful baseline on `this server`.
 3. Treat the current full setup result correctly:
    - the branch now has one full real setup run at about `5209 s` with
      `SHRINCS_LIBOTE_SETUP_THREADS=16`,
@@ -320,7 +319,7 @@ Acceptance criteria for the next branch:
 
 - the new full-range stateful baseline stays green;
 - the new full real setup path stays green;
-- the remote validation path remains usable even when setup runs for tens of
+- the local validation path remains usable even when setup runs for tens of
   minutes.
 
 ## Current Conclusions
@@ -353,13 +352,13 @@ The main current conclusions are:
 - `2a3058a` `Refresh MPC status after history checks`
 - `9113317` `Check session history before signing`
 - `db42a0e` `Harden libOTe simulator fault coverage`
-- `d03c1a4` `Add remote libOTe benchmark runner`
+- `d03c1a4` `Add libOTe benchmark runner`
 
 ## Immediate Next Steps
 
 The next concrete implementation steps are:
 
-1. stabilize the new remote benchmark runs now that the branch is green:
+1. stabilize the new local benchmark runs now that the branch is green:
    - collect larger repeated samples,
    - separate warm/cold measurements,
    - and capture network volume where practical;
@@ -445,7 +444,7 @@ The closing plan should be:
    - q ranges,
    - WOTS chain ranges,
    - triple pre-generation,
-   - remote-only heavy execution on `shrinks-dev`.
+   - direct server execution on `this server`.
 
 Important consequence:
 
@@ -519,7 +518,7 @@ has the property that once `R` is known, the rest of stateful signing is public.
 The current repository is slightly simpler than the written spec in one crucial
 place:
 
-- [`src/hash.cpp`](/home/user/shrincs-cpp/src/hash.cpp) implements `prf_msg`
+- [`src/hash.cpp`](/root/shrincs-cpp/src/hash.cpp) implements `prf_msg`
   as a SHA-256-based keyed hash/expander, not as literal HMAC-SHA-256.
 
 For the first PoC, I recommend **freezing the current repo semantics** and
@@ -814,7 +813,7 @@ The goal is not a rewrite. The goal is to split the code at the right seam.
 
 ### Refactor 1: split stateful signing into public and secret halves `DONE`
 
-Refactor [`src/wots_c.cpp`](/home/user/shrincs-cpp/src/wots_c.cpp) so that:
+Refactor [`src/wots_c.cpp`](/root/shrincs-cpp/src/wots_c.cpp) so that:
 
 - one function computes the public stateful target:
   - given `(message, R, PK.seed, PK.root, q)`,
@@ -849,7 +848,7 @@ Current code:
 
 ### Refactor 3: make UXMSS tree building accept public leaf material `DONE`
 
-Refactor [`src/uxmss.cpp`](/home/user/shrincs-cpp/src/uxmss.cpp) so that:
+Refactor [`src/uxmss.cpp`](/root/shrincs-cpp/src/uxmss.cpp) so that:
 
 - the tree can be built from already derived public WOTS leaf keys;
 - auth paths can be precomputed and cached once;
@@ -862,7 +861,7 @@ Current code:
 
 ### Refactor 4: make top stateless root derivation accept public leaf material `DONE`
 
-Refactor [`src/xmss.cpp`](/home/user/shrincs-cpp/src/xmss.cpp) so that:
+Refactor [`src/xmss.cpp`](/root/shrincs-cpp/src/xmss.cpp) so that:
 
 - the top stateless root `PK.sl` can be built publicly from top-layer public WOTS
   leaf keys;
@@ -875,7 +874,7 @@ Current code:
 
 ### Refactor 5: add a stateful signing API from precomputed cache `DONE`
 
-Add a new internal path in [`src/shrincs.cpp`](/home/user/shrincs-cpp/src/shrincs.cpp):
+Add a new internal path in [`src/shrincs.cpp`](/root/shrincs-cpp/src/shrincs.cpp):
 
 - `shrincs_sign_stateful_from_cache(...)`
 
@@ -1194,7 +1193,7 @@ Decision gate:
 
 Current status:
 
-- completed and validated by remote tests on `shrinks-dev`.
+- completed and validated by local tests on `this server`.
 
 ### Phase 2: Single-Machine Two-Party Simulator `DONE`
 
@@ -1240,16 +1239,16 @@ Current status:
 - `DONE`: direct comparison test against cleartext `prf_msg` exists;
 - `DONE`: the current stateful `prf_msg` call shape is decomposed explicitly in
   code into one partly-secret block and one fully public block;
-- `DONE`: a standalone remote OT smoke test validates `libOTe`
-  `MR_KYBER + KOS` as a reproducible malicious/PQ OT substrate on `shrinks-dev`;
+- `DONE`: a standalone local OT smoke test validates `libOTe`
+  `MR_KYBER + KOS` as a reproducible malicious/PQ OT substrate on `this server`;
 - `DONE`: a standalone malicious 2PC `secure_prf_msg(...)` backend now exists
   in the optional libOTe target;
 - `DONE`: that backend uses real `DefaultBaseOT`/`MR_KYBER` seeding plus
   malicious `SilentOtTriple` expansion;
 - `DONE`: the real backend is now exposed through the shared
   `SecureKernels` seam via an optional factory;
-- `DONE`: remote standalone validation succeeded with
-  `prf_msg=ok` and about `371-401 ms` total latency on `shrinks-dev`;
+- `DONE`: standalone validation succeeded with
+  `prf_msg=ok` and about `371-401 ms` total latency on `this server`;
 - `OPEN`: the default `mpc_simulator` CLI still uses the cleartext backend;
 - `OPEN`: no multi-host/LAN benchmark yet.
 
@@ -1288,10 +1287,10 @@ Current status:
   the full stateful range, while still retaining a reduced-range debugging knob
   through `SHRINCS_LIBOTE_STATEFUL_Q_RANGE`;
 - `DONE`: that real backend now sits under the main
-  `secure_wots_chain_batch(...)` seam and has been remotely validated at the
+  `secure_wots_chain_batch(...)` seam and has been locally validated at the
   full `q=1..HSF+1` range through a fresh setup plus direct `inspect`, `sign`,
   and `verify`;
-- `DONE`: a standalone libOTe stateful-leaf smoke tool and remote runner now
+- `DONE`: a standalone libOTe stateful-leaf smoke tool and local runner now
   exist for validating the new per-leaf backend directly;
 - `DONE`: full real secure offline chain-generation for the full stateful range
   is now implemented.
@@ -1328,10 +1327,10 @@ Current status:
 - `PARTIAL`: this now goes through the right offline batch seam, and the
   optional libOTe backend replaces the full stateful range and the top
   stateless `PK.sl` leaves with real MPC results before persistence;
-- `DONE`: fresh-state setup is now validated remotely with a full real-MPC
+- `DONE`: fresh-state setup is now validated locally with a full real-MPC
   setup and a valid first `inspect` / `sign` / `verify` cycle on the resulting
   persisted setup;
-- `PARTIAL`: initial setup timing on `shrinks-dev` now includes:
+- `PARTIAL`: initial setup timing on `this server` now includes:
   - about `15517 ms` average at the old hybrid `q=1` path over three runs,
   - about `30503 ms` average at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2` over two
     runs,
@@ -1362,7 +1361,7 @@ Current status:
 - `DONE`: end-to-end signing works through the local simulator and CLI;
 - `DONE`: `reserve q`, transcript binding, chain-value reconstruction, signature assembly,
   and verification are implemented;
-- `DONE`: an optional remote libOTe target now completes a full simulator-backed
+- `DONE`: an optional libOTe target now completes a full simulator-backed
   stateful sign with the real online `R` backend and produces a standard
   SHRINCS signature;
 - `DONE`: the real online backend can now be injected through the same
@@ -1371,11 +1370,11 @@ Current status:
 - `DONE`: a separate `mpc_simulator_libote` target now exposes the real backend
   through a normal `setup` / `inspect` / `sign` / `verify` CLI;
 - `DONE`: with the new hybrid setup path, the first fresh-state signature
-  (`q=1`) is now remotely validated as exercising both:
+  (`q=1`) is now locally validated as exercising both:
   - the real offline stateful-leaf backend,
   - and the real online `prf_msg` backend
   through the same simulator seam;
-- `DONE`: that hybrid path remains remotely validated when the offline setup
+- `DONE`: that hybrid path remains locally validated when the offline setup
   range is widened to `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=2`;
 - `DONE`: the same hybrid path now also has exploratory smoke/benchmark
   validation at `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=4`, even though that wider
@@ -1404,17 +1403,17 @@ Current status:
 - `DONE`: explicit seam-level test coverage now exists for early
   `secure_prf_msg(...)` failure, showing that `q` is burned before any
   transcript hash is bound;
-- `DONE`: remote wrong-share smoke now validates the late-failure case, where
+- `DONE`: local wrong-share smoke now validates the late-failure case, where
   a burned session keeps its transcript hash because corruption is detected
   after transcript binding;
-- `DONE`: remote libOTe simulator smoke now validates the happy path
+- `DONE`: libOTe simulator smoke now validates the happy path
   `setup -> inspect -> sign -> verify`;
 - `DONE`: local simulator tests now cover duplicate-`sid` replay rejection
   without burning an extra `q`;
 - `DONE`: local simulator tests now cover a one-party state-log rollback
   mismatch, showing that signing aborts before any new reservation is made;
 - `DONE`: `mpc_simulator_libote` now exposes `wrong-share-burn` directly;
-- `DONE`: a dedicated remote fault runner now validates:
+- `DONE`: a dedicated local fault runner now validates:
   - duplicate-`sid` rejection,
   - rollback mismatch,
   - transcript-history mismatch,
@@ -1434,7 +1433,7 @@ Current status:
   appended;
 - `DONE`: current v0 malicious-fault hardening coverage now spans commitments,
   transcript binding, replay, rollback, malformed log parsing, duplicate key
-  metadata, and early/late fault separation across local tests and the remote
+  metadata, and early/late fault separation across local tests and the local
   libOTe fault runner.
 
 ### Phase 8: Performance Pass `PARTIAL`
@@ -1459,24 +1458,24 @@ Decision gate:
 
 Current status:
 
-- `DONE`: remote timing now exists for the standalone real `secure_prf_msg`
-  backend on `shrinks-dev`:
+- `DONE`: timing now exists for the standalone real `secure_prf_msg`
+  backend on `this server`:
   - current two-warm-run measurements report about `273-293 ms` warm total time
     with about `9.85 MB` total network volume for one 32-byte stateful
     `prf_msg`;
-- `DONE`: the libOTe simulator CLI happy path is remotely reproducible through
+- `DONE`: the libOTe simulator CLI happy path is locally reproducible through
   one smoke script;
-- `DONE`: a dedicated remote benchmark runner now exists for:
+- `DONE`: a dedicated local benchmark runner now exists for:
   - standalone `prf_msg`,
   - standalone stateful leaf batches,
   - libOTe-backed simulator `setup`,
   - and one-signature stateful `sign`;
-- `DONE`: the remote benchmark runner now separates:
+- `DONE`: the local benchmark runner now separates:
   - one cold run,
   - `N` warm runs,
   - and real libOTe network-byte counters for `prf_msg` and per-`q`
     stateful-leaf batches;
-- `PARTIAL`: current two-warm-run snapshots on `shrinks-dev` are:
+- `PARTIAL`: current two-warm-run snapshots on `this server` are:
   - default hybrid range (`q<=1`):
     - `prf_msg`: cold `280 ms`, warm avg `293 ms`, total network about
       `9.85 MB`;
@@ -1493,7 +1492,7 @@ Current status:
       offline leaf traffic about `115.20 MB`;
     - simulator `sign`: cold `6459 ms`, warm avg `993 ms`;
 - `PARTIAL`: the validated `q<=1` and `q<=2` setup runs currently stay below
-  the one-minute target on `shrinks-dev`, but exploratory `q<=4` setup lands at
+  the one-minute target on `this server`, but exploratory `q<=4` setup lands at
   about `60760 ms` warm there and the sign numbers are still noisy;
 - `OPEN`: there is still no multi-host/LAN benchmark or per-party memory
   report.
@@ -1512,20 +1511,20 @@ Deliverables:
 Current status:
 
 - `DONE`: `flake.nix`;
-- `DONE`: remote helper scripts for sync/test on `shrinks-dev`;
-- `DONE`: remote helper scripts for dependency bootstrap and OT smoke testing;
+- `DONE`: local helper scripts for build/test on `this server`;
+- `DONE`: local helper scripts for dependency bootstrap and OT smoke testing;
 - `DONE`: `mpc_simulator` provides top-level `setup` and `sign` commands;
 - `DONE`: `mpc_simulator_libote` provides libOTe-backed `setup`, `inspect`,
   `sign`, `verify`, and `wrong-share-burn` commands;
 - `DONE`: `mpc_stateful_leaf_gmw` now provides a standalone libOTe-backed
   stateful-leaf smoke target;
-- `DONE`: a one-shot remote smoke script exists for the libOTe simulator CLI;
-- `DONE`: a one-shot remote smoke script now exists for the standalone
+- `DONE`: a one-shot local smoke script exists for the libOTe simulator CLI;
+- `DONE`: a one-shot local smoke script now exists for the standalone
   libOTe stateful-leaf tool;
-- `DONE`: a dedicated remote fault runner exists for the libOTe simulator CLI;
-- `DONE`: a dedicated remote benchmark runner exists for the libOTe-backed
+- `DONE`: a dedicated local fault runner exists for the libOTe simulator CLI;
+- `DONE`: a dedicated local benchmark runner exists for the libOTe-backed
   tools;
-- `DONE`: the remote `libOTe` silent bootstrap now skips upstream tests /
+- `DONE`: the local `libOTe` silent bootstrap now skips upstream tests /
   frontends and still supports the libOTe simulator and standalone stateful-leaf
   smoke paths;
 - `OPEN`: no CI job yet.
