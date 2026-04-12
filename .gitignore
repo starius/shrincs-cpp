@@ -6,3 +6,4 @@ parse/
 .sources/
 .build/
 .deps/
+main/
