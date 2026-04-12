@@ -40,3 +40,4 @@
 - Make commits automatically when implementing requested repo changes unless the user says not to.
 - Use non-interactive git commands only.
 - Include useful details in the git commit body so the reasoning and scope are preserved.
+- Wrap commit-message lines to 80 columns.
