@@ -1,329 +1,365 @@
-# FORS Grind MPC-Friendly Plan
+# FORS Grind Plan
 
-## Goal
+## Objective
 
-Make the stateless signing path practical for MPC by removing the secret
-dependency from the FORS grind loop, so the expensive grind can run outside
+Add a full stateless-capable mode without putting the FORS grind loop inside
 MPC.
 
-This work has two deliverables:
+The design direction is fixed:
 
-1. a local prototype with measurements;
-2. a public issue that justifies the change and reports the numbers.
+- keep the current `prf_msg(...)` formula;
+- replace secret `sk_prf` in the stateless grind loop with a jointly derived
+  per-signature public replacement;
+- keep the current stateless verifier format unchanged.
 
-## Current Behavior
+This plan is for two concrete outcomes:
 
-The current stateless signer does this:
+1. implement and measure the new mode locally;
+2. prepare the material for a public issue proposing the change.
 
-1. for a trial counter `ctr`, compute a candidate `R` inside
-   `fors_grind(...)` by calling `prf_msg(sk_prf, ..., ctr)`;
-2. hash `(R, pk_seed, pk_root, message)` to a 32-byte FORS digest;
-3. parse `K` FORS indices of `A` bits each;
-4. accept only digests with `indices[K - 1] == 0`;
-5. repeat over `ctr` until that happens.
+## Target Modes
+
+The repo should support two explicit modes.
+
+### `stateful_only`
+
+This is the current fast mode:
+
+- setup builds the stateful cache and derives dummy `sl`;
+- stateful signing works as it does now;
+- no real stateless setup/signing path is required.
+
+### `full`
+
+This is the new mode to implement:
+
+- setup builds the real top-stateless layer and real `PK.sl`;
+- stateless signing is enabled;
+- the stateless FORS grind uses the jointly derived per-signature public
+  replacement for `sk_prf`;
+- stateful signing continues to work.
+
+The chosen mode must be:
+
+- explicit in configuration;
+- persisted with setup artifacts;
+- shown by `inspect`;
+- enforced so a `stateful_only` setup cannot be used for `full` signing.
+
+## Current Problem
+
+The current stateless FORS path does:
+
+1. for trial counter `ctr`, compute candidate `R` with
+   `prf_msg(sk_prf, pk_seed, opt_rand, message, true, ctr, ...)`;
+2. hash `(R, pk_seed, pk_root, message)` into the FORS digest;
+3. parse `K` indices of `A` bits each;
+4. accept only if `indices[K - 1] == 0`;
+5. otherwise increment `ctr` and repeat.
 
 Code references:
 
-- `src/fors_c.cpp`: `fors_grind(...)`, `fors_sign(...)`
-- `src/shrincs.cpp`: `shrincs_sign_stateless(...)`
-- `src/shrincs.cpp`: `shrincs_verify_stateless(...)`
-- `include/constants.h`: `A=22`, `K=6`,
-  `FORS_SIGN_LEN = R_LEN + (K - 1) * (A + 1) * N`
+- [src/fors_c.cpp](/root/shrincs-cpp/src/fors_c.cpp)
+- [src/shrincs.cpp](/root/shrincs-cpp/src/shrincs.cpp)
+- [src/hash.cpp](/root/shrincs-cpp/src/hash.cpp)
 
-Important consequence:
+Important facts:
 
-- `ctr` is used only in step 1, when generating the candidate `R`;
-- once `R` is fixed for that `ctr`, steps 2 to 4 are ordinary public digest
-  and checking work for that candidate;
-- one trial therefore costs:
-  - one `prf_msg(...)` evaluation;
-  - one public hash of `(R, pk_seed, pk_root, message)`;
-  - one `fors_msg_to_indices(...)` parse and the `indices[K - 1] == 0`
-    check;
-- the acceptance event is `indices[K - 1] == 0`;
-- that is a `2^-A = 2^-22` event;
-- expected grind count is about `2^22 = 4,194,304` trials.
+- `ctr` affects only candidate `R`;
+- one trial costs one `prf_msg(...)` evaluation plus public digest/parse/check;
+- acceptance probability is `2^-A = 2^-22`;
+- expected trial count is about `2^22 = 4,194,304`.
 
-That is already expensive in cleartext and completely unrealistic if the
-`prf_msg(...)` call in every trial requires secret MPC work.
+That is incompatible with an MPC design where each trial would require secret
+work.
 
-## Fresh Safety Analysis
+## Chosen Design
 
-### What the verifier actually checks
+For stateless signing in `full` mode:
 
-The verifier does **not** check that `R` came from `prf_msg(sk_prf, ...)`.
+1. each signer samples a fresh per-signature secret component;
+2. each signer commits to its component;
+3. both reveal;
+4. derive:
+   `public_prf = flip_bit(H_tagged("shrincs-fors-public-prf/v1",`
+   `share_a XOR share_b))`;
+5. run the current `prf_msg(...)` formula unchanged except that `public_prf`
+   replaces secret `sk_prf`;
+6. both run the same deterministic first-valid-`ctr` search;
+7. both bind the resulting values into the inter-signer transcript;
+8. continue with the existing public FORS/XMSS signing flow.
 
-It only:
+The bit flip is only a convention so the derived value is not literally the
+raw tagged hash output. It is not the main security property. The main
+property is commit-reveal on fresh per-signature inputs.
 
-1. reads `R` from the signature;
-2. recomputes the FORS digest from `R`, `pk_seed`, `pk_root`, and the
-   message;
-3. checks that `indices[K - 1] == 0`;
-4. verifies the FORS and XMSS material under that digest.
+## Safety Requirements
 
-So verifier compatibility does **not** require `R` to be secret-derived.
-It only requires the signature to contain an `R` that yields an acceptable
+This plan assumes the following rules and treats them as mandatory.
+
+### 1. Fresh per-signature inputs
+
+The revealed inputs must be fresh for every stateless signing session.
+
+Reason:
+
+- reusing one long-lived revealed replacement for `sk_prf` would make the
+  candidate stream predictable for every future message;
+- fresh per-signature values limit exposure to one session.
+
+### 2. Commit-reveal before use
+
+Both parties must commit before either reveal is accepted.
+
+Reason:
+
+- this prevents straightforward last-mover bias of the derived `public_prf`.
+
+### 3. First-valid-`ctr`
+
+Both parties must stop at the first valid `ctr`.
+
+Reason:
+
+- once the candidate stream is public, allowing continued search would create
+  unnecessary biasing freedom.
+
+### 4. Transcript binding
+
+The inter-signer transcript must bind:
+
+- both commitments;
+- both revealed inputs;
+- derived `public_prf`;
+- accepted `ctr`;
+- accepted `R`;
+- resulting digest;
+- parsed FORS indices.
+
+Reason:
+
+- both signers need one deterministic agreement point before finalizing the
+  signature or state.
+
+### 5. Burn on post-reveal abort
+
+If a session aborts after reveal or after any stateless secret material may
+have been released, burn that session.
+
+Reason:
+
+- this matches the existing conservative handling of bad post-reservation
+  sessions.
+
+## Verifier-Compatibility Basis
+
+The current stateless verifier does not check that `R` came from secret
+`sk_prf`. It recomputes the digest from the supplied `R`, `pk_seed`,
+`pk_root`, and message, then verifies the FORS/XMSS material under that
 digest.
 
-### Why a public grind is plausible
+That means this design stays verifier-compatible if:
 
-The current signer already searches over a large family of candidate `R`
-values and stops at the first one that satisfies the public predicate.
+- the signature still carries the usual `R`;
+- the digest rule stays unchanged;
+- the rest of the stateless signature stays unchanged.
 
-Replacing the candidate source:
+This plan does not rely on any verifier-visible format change.
 
-- from `prf_msg(sk_prf, ..., ctr)`; to
-- the same `prf_msg(...)` formula with a jointly derived public substitute
-  for `sk_prf`
+## Implementation Plan
 
-does not obviously give the signer new biasing power over the digest shape.
-The signer already has search power; the important property is that the
-candidate stream remains pseudorandom-looking and jointly agreed.
+### Phase 1: add full-mode configuration
 
-The cleanest way to do that in the two-party setting is:
+Introduce an explicit setup/signing mode, for example:
 
-1. each party samples a fresh per-signature secret component;
-2. they commit to those components;
-3. they reveal them;
-4. derive a shared public pseudo-`sk_prf` from the XOR of the two revealed
-   components.
+- `stateful_only`
+- `full`
 
-That preserves deterministic agreement on the candidate stream while removing
-the secret MPC dependency from the grind loop.
+Wire it through:
 
-### Main safety requirements
+- simulator setup;
+- persistence;
+- inspect output;
+- CLI entry points;
+- any helper scripts that need to select a mode.
 
-For a public-grind design, the following requirements matter:
+The mode must be stored in persisted setup state.
 
-1. Both parties must agree on the same public candidate stream.
-2. One party must not be able to bias that stream after seeing the other
-   party's contribution.
-3. The stream must be domain-separated from the rest of the protocol.
-4. The signer must commit to the first valid `ctr` it finds, not continue
-   searching for some specially structured digest.
-5. Transcript binding must include the public grind seed, `ctr`, `R`,
-   digest, and parsed indices.
+### Phase 2: restore real top-stateless setup behind `full`
 
-### What does not seem necessary
+When mode is `full`:
 
-The verifier does not need proof that `R` was secret-derived.
+- call the real top-stateless leaf path;
+- assemble real `PK.sl`;
+- persist the real top-stateless public artifacts;
+- keep the current fast dummy-`sl` path only for `stateful_only`.
 
-That means the immediate experimental target can be verifier-compatible
-without changing the current stateless verifier.
+This should reuse the existing real top-stateless code that is still present
+in the tree.
 
-## Recommended Experimental Design
+### Phase 3: factor stateless FORS grind into a mode-specific helper
 
-### Variant A: revealed-share deterministic grind, verifier-compatible
+Split the current stateless signing path so the grind logic is isolated.
 
-This is the first thing to try locally.
+Target helpers:
 
-Design:
+- current internal helper for secret-`sk_prf` grind behavior;
+- new helper for the jointly derived `public_prf` behavior.
 
-1. Each party samples a fresh per-signature secret component:
-   `share_a`, `share_b`.
-2. They commit and reveal those shares.
-3. Derive a public pseudo-`sk_prf`:
-   `public_prf = H_tagged("shrincs-fors-public-prf/v1",
-   share_a XOR share_b)`.
-4. Optionally flip one fixed bit of `public_prf` after hashing if we want the
-   explicit convention that this value is not a raw hash output.
-5. Reuse the current `prf_msg(...)` formula unchanged except for substituting
-   `public_prf` in place of secret `sk_prf`.
-6. For `ctr = 0, 1, 2, ...`, compute the candidate
-   `R = prf_msg(public_prf, pk_seed, opt_rand, message, true, ctr)`.
-7. Run the existing public digest and acceptance test.
-8. Stop at the first valid `ctr`.
-9. Sign with the existing FORS/XMSS code under that digest.
+The rest of stateless signing should stay shared:
 
-Properties:
+- digest parsing;
+- FORS signing;
+- hypertree XMSS signing;
+- verification.
 
-- `ctr` again only selects the candidate `R`;
-- each trial is then fully public:
-  - one public candidate-`R` derivation through the existing `prf_msg(...)`
-    formula;
-  - one public digest hash;
-  - one public parse/check step;
-- no MPC in the grind loop;
-- no verifier change;
-- no signature-size change;
-- same public acceptance rule as today.
-- the resulting candidate stream is deterministic once both shares are
-  revealed.
+### Phase 4: implement revealed-share `public_prf`
 
-This is the most important local experiment because it preserves current
-signature bytes and current verifier logic.
+Add a deterministic helper that:
 
-### Variant B: remove the grind entirely by signing all `K` FORS trees
+1. accepts `share_a`, `share_b`;
+2. XORs them;
+3. hashes with domain separation;
+4. flips one fixed bit;
+5. returns the `N`-byte `public_prf`.
 
-This is the fallback if Variant A is still too slow.
+Add transcript helpers for:
 
-Design:
+- commitments;
+- reveals;
+- derived `public_prf`.
 
-- remove the `indices[K - 1] == 0` restriction;
-- sign all `K` trees, not `K - 1`;
-- change `FORS_SIGN_LEN` accordingly;
-- compute `R` once, with no grind loop at all.
+### Phase 5: implement deterministic public grind
 
-Properties:
+In `full` mode stateless signing:
 
-- simplest signing algorithm;
-- strongest performance win;
-- easiest to explain cryptographically;
-- but changes signature length and verifier format.
+1. sample fresh per-signature shares;
+2. commit and reveal;
+3. derive `public_prf`;
+4. run the current `prf_msg(...)` candidate generation with `public_prf`;
+5. search deterministically for the first valid `ctr`;
+6. bind the accepted result into the inter-signer transcript;
+7. continue with existing FORS/XMSS signing.
 
-This is likely the stronger upstream proposal if the community is willing to
-accept a format change. Variant A should still be tried first because it is
-much closer to current verifier semantics.
+No MPC call should remain inside the `ctr` loop.
 
-## Risks To Evaluate
+### Phase 6: tests
 
-### Risk 1: public-grind bias by one party
+Add tests for:
 
-Mitigation:
+- deterministic equality of the two-party derived `public_prf`;
+- commit/reveal mismatch rejection;
+- transcript mismatch rejection;
+- first-valid-`ctr` determinism;
+- stateless sign/verify success in `full` mode;
+- setup mode persistence and enforcement;
+- rejection when trying stateless signing from a `stateful_only` setup.
 
-- use commit-then-reveal for the revealed per-signature components;
-- bind commitments, reveals, and the derived `public_prf` into the transcript;
-- use the first valid `ctr`.
+### Phase 7: tooling
 
-Abort caveat:
+Update the local CLI/tools so the mode is easy to run explicitly.
 
-- commit/reveal prevents bias of the final value if both parties complete;
-- it does not prevent abort after seeing the other reveal;
-- that should be handled the same way as other post-reservation aborts:
-  burn the session.
+At minimum:
 
-### Risk 2: public-grind remains too slow
+- `setup` must accept or read the mode;
+- `inspect` must report the mode;
+- the run instructions should document both modes;
+- the benchmark flow should be able to measure both modes separately.
 
-Expected success probability is still `2^-22`, so Variant A may remain heavy
-even after leaving MPC.
+## Measurement Plan
 
-Mitigation:
+We need numbers for both setup and stateless signing.
 
-- measure actual wall time and iteration count;
-- if this still dominates, move to Variant B.
+### Setup metrics
 
-### Risk 3: proof/argument drift from the current scheme story
+Measure separately for `stateful_only` and `full`:
 
-Even if verifier compatibility holds, the security argument changes because
-`R` is no longer derived from a non-revealed `sk_prf`.
+- `sample_secret_shares_ms`
+- `commitment_check_ms`
+- `stateful_wots_ms`
+- `top_stateless_wots_ms`
+- `public_sl_ms` or equivalent dummy-`sl` metric
+- `public_assembly_ms`
+- `setup_total_ms`
 
-Mitigation:
+Expected comparison:
 
-- treat Variant A as an experimental mode first;
-- describe it honestly in the public issue as a design tradeoff;
-- compare it against the simpler "full K FORS trees, no grind" alternative.
+- `stateful_only` stays close to the current fast baseline;
+- `full` adds back the real top-stateless setup cost.
 
-### Risk 4: reusing the revealed source across signatures
+### Stateless-sign metrics
 
-If the same revealed replacement for `sk_prf` were reused across many
-signatures, outsiders could predict the full candidate stream for every
-message.
+For `full` mode, add:
 
-That may still be verifier-compatible, but it is a weaker and less clean
-story than needed.
-
-Mitigation:
-
-- use fresh revealed components per signing session;
-- bind `sid` into the commit/reveal transcript;
-- treat the derived `public_prf` as ephemeral per signature, not as a
-  long-lived key field.
-
-## Work Plan
-
-### Phase 1: instrument current stateless signing
-
-Add measurements for:
-
+- `grind_commit_reveal_ms`
+- `public_prf_derivation_ms`
 - `fors_grind_iterations`
 - `fors_grind_ms`
 - `fors_auth_build_ms`
 - `xmss_ht_ms`
-- total stateless sign time
+- `stateless_sign_total_ms`
 
-Also log:
+Also record:
 
-- accepted `ctr`
-- whether the last-index-zero condition succeeded
-- average and median over repeated runs
+- accepted `ctr`;
+- whether first-valid-`ctr` agreement succeeded immediately;
+- transcript hash or equivalent agreement identifier.
 
-This gives the baseline for the public issue.
+### MPC relevance estimate
 
-### Phase 2: add a stateless FORS mode switch
+Report the old and new secret work story explicitly.
 
-Introduce an explicit stateless FORS mode, for example:
+Old stateless design estimate:
 
-- `secret_prf_grind`
-- `revealed_share_prf_grind`
-- optionally later: `full_fors_no_grind`
+- about `2^22` candidate trials;
+- one secret `prf_msg`-style derivation per trial.
 
-Keep the default on current semantics until measurements are complete.
+New design estimate:
 
-For the local experiment, the mode can first live entirely in the cleartext
-stateless signer and bench tools. It does not need to be wired into the full
-MPC simulator immediately.
+- zero MPC calls in the grind loop;
+- only public work in the `ctr` search;
+- secret work shifts to one commit-reveal round for the fresh per-signature
+  shares, plus whatever stateless secret material remains outside the grind.
 
-### Phase 3: implement Variant A locally
+### Benchmark matrix
 
-Implement:
+Run and report:
 
-- commit/reveal of fresh per-signature components;
-- derivation of the public pseudo-`sk_prf`;
-- public candidate `R` derivation through the existing `prf_msg(...)`
-  formula;
-- transcript binding for commitments, reveals, `public_prf`, `ctr`, `R`,
-  digest, and indices;
-- stateless sign/verify regression tests.
+1. reduced `full` setup;
+2. full `full` setup;
+3. repeated `full` stateless signing on a fixed message set;
+4. existing `stateful_only` setup/sign as the baseline comparator.
 
-Success criteria:
+The public issue should cite:
 
-- produced signatures still verify under the existing stateless verifier;
-- sign output is deterministic for a fixed test seed;
-- no secret-dependent work remains in the grind loop.
+- setup overhead of enabling `full`;
+- stateless signing time with the new grind;
+- the avoided secret-work estimate from moving the grind loop out of MPC.
 
-### Phase 4: measure Variant A
+## Deliverables
 
-Measure:
+### Local
 
-- cleartext stateless sign time before/after;
-- grind-loop iterations before/after;
-- verify time before/after;
-- estimated MPC work avoided.
+- configurable `stateful_only` and `full` modes;
+- real top-stateless setup in `full`;
+- stateless signing in `full` using the jointly derived `public_prf`;
+- benchmark numbers for setup and stateless signing.
 
-For the MPC-relevance argument, explicitly compare:
+### Public issue
 
-- one current `secure_prf_msg` cost;
-- expected `2^22` repetitions under the old stateless design;
-- zero MPC calls in the new public-grind loop.
+The issue should present:
 
-### Phase 5: decide whether Variant B is needed
+1. the current stateless grind bottleneck;
+2. why it is hostile to MPC;
+3. the revealed-share replacement for `sk_prf`;
+4. the safety conditions above;
+5. the measured setup and stateless-sign numbers.
 
-If Variant A is still too slow in pure public code, implement and measure
-Variant B as a second local branch.
+## Next Task Order
 
-Decision rule:
-
-- if Variant A is already comfortably fast enough, keep the smaller change;
-- if Variant A still dominates stateless signing, prefer Variant B for the
-  public issue.
-
-### Phase 6: draft the public issue
-
-The issue should include:
-
-1. current algorithm summary;
-2. why the current FORS grind is hostile to MPC;
-3. verifier-compatibility facts about `R`;
-4. safety analysis of the proposed change;
-5. performance numbers from the local prototype;
-6. a concrete proposed change:
-   - first choice: revealed-share deterministic grind with first-valid-`ctr`;
-   - fallback choice: full `K`-tree FORS with no grind.
-
-## Recommended Order For The Next Task
-
-1. instrument the current stateless sign path;
-2. implement `revealed_share_prf_grind`;
-3. measure it;
-4. only if it is still too slow, implement `full_fors_no_grind`;
-5. then draft the public issue with numbers.
+1. add mode configuration and persistence;
+2. restore real top-stateless setup for `full`;
+3. instrument stateless signing;
+4. implement the revealed-share `public_prf` path;
+5. benchmark `stateful_only` versus `full`;
+6. write the public issue from the measured results.
