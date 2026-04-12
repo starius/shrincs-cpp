@@ -19,6 +19,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <exception>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -176,100 +177,134 @@ namespace
         return seed;
     }
 
-    TripleGenerationResult generate_malicious_triples(std::size_t triple_count)
+    class ReusableSilentTripleGenerator
     {
-        TripleGenerationResult result;
-
-        std::array<SilentOtTriple, 2> triples;
-        triples[0].init(0, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
-        triples[1].init(1, triple_count, SilentSecType::Malicious, SilentOtTriple::Type::Triple);
-
-        PRNG prng0(random_prng_seed());
-        PRNG prng1(random_prng_seed());
-
-        const auto base_count0 = triples[0].baseCount(prng0);
-        const auto base_count1 = triples[1].baseCount(prng1);
-        auto receiver_choices = base_count0.mRecvChoice;
-        while (receiver_choices.size() < base_count1.mSendCount)
-        {
-            receiver_choices.pushBack(prng0.getBit());
-        }
-        if (receiver_choices.size() != base_count1.mSendCount)
-        {
-            throw std::runtime_error("silent triple base-OT counts do not match");
-        }
-        triples[0].mChoice = receiver_choices;
-
-        DefaultBaseOT base_sender;
-        DefaultBaseOT base_receiver;
-        std::vector<std::array<block, 2>> base_send(base_count1.mSendCount);
-        std::vector<block> base_recv(receiver_choices.size());
-
-        const auto base_ot_start = std::chrono::steady_clock::now();
-        auto base_socket = coproto::LocalAsyncSocket::makePair();
-        run_pair(
-            base_sender.send(base_send, prng1, base_socket[0]),
-            base_receiver.receive(receiver_choices, base_recv, prng0, base_socket[1]));
-        const auto base_ot_end = std::chrono::steady_clock::now();
-        result.base_ot_network_bytes = static_cast<std::size_t>(
-            base_socket[0].bytesSent() + base_socket[1].bytesSent());
-        result.base_ot_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            base_ot_end - base_ot_start).count();
-
-        triples[0].setBaseOts(base_send, base_recv);
-        triples[1].setBaseOts(base_send, base_recv);
-
-        const std::size_t blocks = (triple_count + 127) / 128;
-
-        std::vector<block> a0(blocks), b0(blocks), c0(blocks);
-        std::vector<block> a1(blocks), b1(blocks), c1(blocks);
-
-        const auto triple_expand_start = std::chrono::steady_clock::now();
-        auto socket = coproto::LocalAsyncSocket::makePair();
-        run_pair(
-            triples[0].expand(a0, b0, c0, prng0, socket[0]),
-            triples[1].expand(a1, b1, c1, prng1, socket[1]));
-        const auto triple_expand_end = std::chrono::steady_clock::now();
-        result.triple_ot_network_bytes = static_cast<std::size_t>(
-            socket[0].bytesSent() + socket[1].bytesSent());
-        result.total_network_bytes = result.base_ot_network_bytes + result.triple_ot_network_bytes;
-        result.triple_ot_expand_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            triple_expand_end - triple_expand_start).count();
-
-        const auto materialize_start = std::chrono::steady_clock::now();
-        result.triples.resize(triple_count);
-        for (std::size_t i = 0; i < triple_count; ++i)
-        {
-            const std::size_t block_index = i / 128;
-            const std::size_t bit_index = i % 128;
-
-            result.triples[i].a = BitShare{
-                extract_block_bit(a0[block_index], bit_index),
-                extract_block_bit(a1[block_index], bit_index),
-            };
-            result.triples[i].b = BitShare{
-                extract_block_bit(b0[block_index], bit_index),
-                extract_block_bit(b1[block_index], bit_index),
-            };
-            result.triples[i].c = BitShare{
-                extract_block_bit(c0[block_index], bit_index),
-                extract_block_bit(c1[block_index], bit_index),
-            };
-
-            const bool lhs = result.triples[i].c.left ^ result.triples[i].c.right;
-            const bool rhs =
-                (result.triples[i].a.left ^ result.triples[i].a.right) &
-                (result.triples[i].b.left ^ result.triples[i].b.right);
-            if (lhs != rhs)
+        public:
+            explicit ReusableSilentTripleGenerator(std::size_t triple_count)
+                : m_triple_count(triple_count),
+                  m_prng0(random_prng_seed()),
+                  m_prng1(random_prng_seed())
             {
-                throw std::runtime_error("generated triple failed local correlation check");
+                m_triples[0].init(
+                    0,
+                    triple_count,
+                    SilentSecType::Malicious,
+                    SilentOtTriple::Type::Triple);
+                m_triples[1].init(
+                    1,
+                    triple_count,
+                    SilentSecType::Malicious,
+                    SilentOtTriple::Type::Triple);
+            }
+
+            std::size_t triple_count() const
+            {
+                return m_triple_count;
+            }
+
+            TripleGenerationResult generate()
+            {
+                TripleGenerationResult result;
+
+                const auto base_ot_start = std::chrono::steady_clock::now();
+                auto base_socket = coproto::LocalAsyncSocket::makePair();
+                run_pair(
+                    m_triples[0].genBaseOts(
+                        m_prng0,
+                        base_socket[0],
+                        SilentBaseType::BaseExtend),
+                    m_triples[1].genBaseOts(
+                        m_prng1,
+                        base_socket[1],
+                        SilentBaseType::BaseExtend));
+                const auto base_ot_end = std::chrono::steady_clock::now();
+                result.base_ot_network_bytes = static_cast<std::size_t>(
+                    base_socket[0].bytesSent() + base_socket[1].bytesSent());
+                result.base_ot_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    base_ot_end - base_ot_start).count();
+
+                const std::size_t blocks = (m_triple_count + 127) / 128;
+                std::vector<block> a0(blocks), b0(blocks), c0(blocks);
+                std::vector<block> a1(blocks), b1(blocks), c1(blocks);
+
+                const auto triple_expand_start = std::chrono::steady_clock::now();
+                auto socket = coproto::LocalAsyncSocket::makePair();
+                run_pair(
+                    m_triples[0].expand(a0, b0, c0, m_prng0, socket[0]),
+                    m_triples[1].expand(a1, b1, c1, m_prng1, socket[1]));
+                const auto triple_expand_end = std::chrono::steady_clock::now();
+                result.triple_ot_network_bytes = static_cast<std::size_t>(
+                    socket[0].bytesSent() + socket[1].bytesSent());
+                result.total_network_bytes =
+                    result.base_ot_network_bytes + result.triple_ot_network_bytes;
+                result.triple_ot_expand_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        triple_expand_end - triple_expand_start).count();
+
+                const auto materialize_start = std::chrono::steady_clock::now();
+                result.triples.resize(m_triple_count);
+                for (std::size_t i = 0; i < m_triple_count; ++i)
+                {
+                    const std::size_t block_index = i / 128;
+                    const std::size_t bit_index = i % 128;
+
+                    result.triples[i].a = BitShare{
+                        extract_block_bit(a0[block_index], bit_index),
+                        extract_block_bit(a1[block_index], bit_index),
+                    };
+                    result.triples[i].b = BitShare{
+                        extract_block_bit(b0[block_index], bit_index),
+                        extract_block_bit(b1[block_index], bit_index),
+                    };
+                    result.triples[i].c = BitShare{
+                        extract_block_bit(c0[block_index], bit_index),
+                        extract_block_bit(c1[block_index], bit_index),
+                    };
+
+                    const bool lhs = result.triples[i].c.left ^ result.triples[i].c.right;
+                    const bool rhs =
+                        (result.triples[i].a.left ^ result.triples[i].a.right) &
+                        (result.triples[i].b.left ^ result.triples[i].b.right);
+                    if (lhs != rhs)
+                    {
+                        throw std::runtime_error(
+                            "generated triple failed local correlation check");
+                    }
+                }
+                const auto materialize_end = std::chrono::steady_clock::now();
+                result.triple_materialize_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        materialize_end - materialize_start).count();
+
+                return result;
+            }
+
+        private:
+            std::size_t m_triple_count;
+            std::array<SilentOtTriple, 2> m_triples;
+            PRNG m_prng0;
+            PRNG m_prng1;
+    };
+
+    ReusableSilentTripleGenerator& reusable_triple_generator(std::size_t triple_count)
+    {
+        thread_local std::vector<std::unique_ptr<ReusableSilentTripleGenerator>> generators;
+
+        for (const auto& generator : generators)
+        {
+            if (generator->triple_count() == triple_count)
+            {
+                return *generator;
             }
         }
-        const auto materialize_end = std::chrono::steady_clock::now();
-        result.triple_materialize_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-            materialize_end - materialize_start).count();
 
-        return result;
+        generators.push_back(std::make_unique<ReusableSilentTripleGenerator>(triple_count));
+        return *generators.back();
+    }
+
+    TripleGenerationResult generate_malicious_triples(std::size_t triple_count)
+    {
+        return reusable_triple_generator(triple_count).generate();
     }
 
     BitShare make_public_bit(bool bit)

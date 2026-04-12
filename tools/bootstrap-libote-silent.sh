@@ -4,6 +4,13 @@ set -euo pipefail
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARALLEL="${MPC_BUILD_PARALLEL:-2}"
 
+if [[ -z "${CC:-}" && -x /usr/bin/cc ]]; then
+  export CC=/usr/bin/cc
+fi
+if [[ -z "${CXX:-}" && -x /usr/bin/c++ ]]; then
+  export CXX=/usr/bin/c++
+fi
+
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" ]]; then
   echo "Missing local libOTe source. Run tools/fetch-mpc-sources.sh first." >&2
   exit 1
@@ -291,7 +298,7 @@ python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent"
   -DENABLE_SILENTOT=ON \
   -DENABLE_IKNP=OFF \
   -DENABLE_DELTA_KOS=OFF \
-  -DENABLE_SOFTSPOKEN_OT=OFF \
+  -DENABLE_SOFTSPOKEN_OT=ON \
   -DENABLE_OOS=OFF \
   -DENABLE_KKRT=OFF \
   -DENABLE_SILENT_VOLE=OFF \
@@ -303,5 +310,11 @@ python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent"
   -DFETCH_RELIC=OFF \
   -DFETCH_BOOST=OFF
 
-test -f "${ROOT_DIR}/.deps/libote-silent/lib/liblibOTe.a"
-test -f "${ROOT_DIR}/.deps/libote-silent/lib/cmake/libOTe/libOTeConfig.cmake"
+test -f "${ROOT_DIR}/.deps/libote-silent/lib64/liblibOTe.a"
+test -f "${ROOT_DIR}/.deps/libote-silent/lib64/cmake/libOTe/libOTeConfig.cmake"
+
+mkdir -p "${ROOT_DIR}/.deps/libote-silent/lib/cmake"
+ln -sfn ../../lib64/cmake/coproto "${ROOT_DIR}/.deps/libote-silent/lib/cmake/coproto"
+ln -sfn ../../lib64/cmake/cryptoTools "${ROOT_DIR}/.deps/libote-silent/lib/cmake/cryptoTools"
+ln -sfn ../../lib64/cmake/libOTe "${ROOT_DIR}/.deps/libote-silent/lib/cmake/libOTe"
+ln -sfn ../../lib64/cmake/macoro "${ROOT_DIR}/.deps/libote-silent/lib/cmake/macoro"
