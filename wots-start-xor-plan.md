@@ -1,254 +1,260 @@
 # WOTS Start XOR Plan
 
-## Position
+## Current Decision
 
-I agree with the core point:
+The design choice is now fixed:
 
-- this is not a verifier-visible protocol change
-- it is a shift of the secret-sharing boundary inside the MPC design
-- the public key, signature format, and verifier logic remain standard
+- preserve verifier compatibility;
+- do not preserve exact internal `sk_seed` semantics for the stateless layer;
+- extend the same WOTS-start XOR boundary already used by the stateful setup
+  path to the `full` stateless-capable path.
 
-Today the MPC setup starts from XOR-combined seed shares and derives each
-WOTS chain start from that seed material. The proposed change moves the XOR
-boundary later:
+In other words, `full` should become "full" in the PoC sense by using the
+share-start model consistently across setup and signing, not by recovering the
+old combined-seed semantics internally.
 
-- each party generates its own share of each WOTS chain start
-- the effective chain start is the XOR of the two shares
-- the hash chain still runs in MPC from that shared start
-- tree building remains public after the WOTS endpoints are opened
+## Why This Is The Right Target
 
-That matches the actual secrecy boundary better. We cannot move the boundary
-past the chain start, because the intermediate chain values must still remain
-secret until the protocol intentionally opens them.
+The current branch already uses WOTS-start XOR semantics successfully on the
+stateful side:
+
+- each party derives its local WOTS chain-start share;
+- the effective chain start is the XOR of the two shares;
+- MPC advances the shared hash chain from that point;
+- the public tree material is built from the opened endpoints.
+
+That change is not verifier-visible. It moved the secret-sharing boundary to
+the place that actually matters operationally.
+
+The remaining mismatch is only in `full` mode:
+
+- top-stateless setup still derives the top leaves from recombined
+  `combined.stateless_sk_seed`;
+- stateless signing still uses `combined.stateless_sk_seed` for FORS and XMSS
+  secret-side work.
+
+That was a temporary coherence fix after the first stateless implementation,
+but it is no longer the chosen design direction.
+
+## Current Status
+
+### Already Done
+
+The following parts of the original WOTS-start XOR refactor are already in the
+tree:
+
+- explicit WOTS-start share material in the protocol types;
+- deterministic local start-share derivation helpers;
+- cleartext/reference paths that can build from direct chain starts;
+- stateful setup using direct shared starts;
+- libOTe stateful leaf generation starting from shared starts instead of a
+  seed-derived start round.
+
+### Not Done Yet
+
+The following pieces still use the temporary combined-seed semantics:
+
+- `full`-mode top-stateless setup / `PK.sl`;
+- `full`-mode stateless secret-side signing path;
+- the associated tests and measurements for the share-start stateless path.
+
+That is the remaining work needed to make `full` actually follow the chosen
+WOTS-start XOR design.
 
 ## Goal
 
-Replace seed-derived WOTS chain starts in setup with directly shared WOTS chain
-starts, while keeping:
+Make `full` mode internally consistent with the stateful path by switching the
+entire stateless side from combined-seed semantics to WOTS-start XOR semantics,
+while keeping:
 
-- `prf_msg` unchanged
-- verifier behavior unchanged
-- public-key and signature encoding unchanged
-- public tree construction unchanged
-
-## Recommended Design
-
-Use compact per-party expansion seeds for WOTS start generation instead of
-storing every start share explicitly.
-
-Recommended split:
-
-- keep `prf_share` as-is for online `R = PRF_msg(...)`
-- keep `pk_seed_share` as-is for public hashing domain separation
-- replace `seed_share` with one or more per-party expansion seeds dedicated to
-  WOTS start generation
-
-From those expansion seeds, each party derives its local share for a specific
-chain start using a public domain-separated expander over:
-
-- surface: `stateful` or `top_stateless`
-- leaf identity: `q` or top-level `idx`
-- chain index: `i`
-
-The combined chain start is:
-
-`start[q_or_idx][i] = share0[q_or_idx][i] XOR share1[q_or_idx][i]`
-
-This keeps setup inputs compact while removing the seed-to-start MPC round.
+- signature format unchanged;
+- public key format unchanged;
+- verifier behavior unchanged;
+- the public-coin `public_prf` FORS grind design unchanged.
 
 ## Scope
 
-The change applies to both offline setup surfaces:
+This remaining plan applies to the stateless-capable `full` path only:
 
-- stateful WOTS cache generation
-- top-stateless WOTS generation for `PK.sl`
+- top-stateless WOTS leaf generation for `PK.sl`;
+- stateless FORS secret-side leaf generation;
+- stateless XMSS secret-side signing and root derivation.
 
-It does not apply to:
+It does not change:
 
-- online `prf_msg`
-- message-digit selection
-- tree hashing and auth-path construction
-- verification
+- online `prf_msg`;
+- verifier logic;
+- stateful signing interfaces;
+- the public `R`, digest, FORS index, or XMSS verification rules.
 
-## Implementation Plan
+## Key Consequence
 
-### 1. Introduce explicit WOTS-start share semantics
+After this decision, the current combined-seed stateless helper path is no
+longer a target behavior to preserve.
 
-Refactor the protocol types so the code stops treating WOTS setup as a direct
-consequence of `seed_share`.
+That means:
 
-Likely changes:
+- the current `derive_top_stateless_leaves(...)` path is transitional;
+- any remaining `combined.stateless_sk_seed` use in the `full` stateless signer
+  should be treated as refactor debt to remove;
+- correctness should be judged by public-key and signature verification, not by
+  equivalence to the old seed-derived internal state.
 
-- update `include/mpc/protocol.h`
-- update `src/protocol.cpp`
-- replace or reshape `DealerlessSeedShares`
+## Remaining Implementation Plan
 
-Target model:
+### 1. Make the decision explicit in the code comments and tests
 
-- one share type for online PRF inputs
-- one share type for `pk_seed`
-- one share type for WOTS-start expansion
+Add one short clarifying comment near the current temporary `full`-mode
+top-stateless path and update any plan/docs/tests that still imply the final
+goal is exact `sk_seed` semantic recovery.
 
-The important outcome is that the type system makes the new boundary explicit.
+Outcome:
 
-### 2. Add deterministic local start-share derivation
+- the codebase no longer points future work toward the wrong target.
 
-Add a small helper that derives a party-local WOTS start share from:
+### 2. Promote the share-start top-stateless path to the `full`-mode source of truth
 
-- the party's WOTS-start expansion seed
-- the public leaf identity
-- the chain index
+Replace the current `full`-mode setup path that calls:
 
-This helper should live in normal cleartext code first so it can serve as the
-reference/oracle for later MPC changes.
+- `derive_top_stateless_leaves(combined.stateless_sk_seed, pk_seed)`
 
-Requirements:
+with the share-start path:
 
-- deterministic
-- domain separated between stateful and top-stateless use
-- independent across leaves and chains
-- independent from `prf_msg`
+- derive party-local top-stateless chain-start shares;
+- XOR them into the effective starts;
+- hash from those starts to top-stateless endpoints;
+- build public top leaves and `PK.sl` from those endpoints.
 
-### 3. Refactor the cleartext reference path first
+This can reuse the existing chain-start machinery already in:
 
-Before touching libOTe, change the non-MPC/reference setup path so it can build
-WOTS chains from directly supplied chain starts rather than from `SK.seed`.
+- `derive_wots_start_share_batch(...)`
+- `derive_top_stateless_leaves_from_share_seeds(...)`
+- `secure_top_xmss_leaf_batch(...)`
 
-That gives us:
+But the semantic source of truth must become the share-start path, not the
+combined-seed path.
 
-- a simple correctness oracle
-- a way to test the new semantics without MPC noise
-- a clean separation between "derive chain starts" and "hash forward"
+### 3. Make stateless FORS signing consume the same secret boundary
 
-The reference path should accept:
+The stateless signer currently calls:
 
-- combined chain starts for stateful leaves
-- combined chain starts for top-stateless leaves
+- `FORS_C::fors_sign_from_parts(combined.stateless_sk_seed, ...)`
 
-Then it should hash forward exactly as before.
+That must be refactored so the FORS secret-side work is generated from the
+chosen share-start/XOR semantics instead of recombining one stateless seed.
 
-### 4. Split seed-derived start generation out of the MPC kernels
+Required outcome:
 
-Refactor `include/mpc/secure_kernels.h` and its implementations so setup
-kernels no longer conceptually own the "derive start from seed share" step.
+- the FORS auth material remains verifier-compatible;
+- the stateless secret-side derivation uses the same boundary as setup.
 
-New kernel contract:
+### 4. Make stateless XMSS signing use share-start semantics too
 
-- input: party-local start shares for a batch of leaves/chains
-- work done in MPC: hash-chain progression from those shared starts
-- output: the same public/opened materials as today
+The stateless signer currently still calls:
 
-This is the core architectural change.
+- `XMSS::xmss_sign(combined.stateless_sk_seed, ...)`
+- `XMSS::xmss_root(combined.stateless_sk_seed, ...)`
 
-### 5. Remove the start round from the libOTe leaf worker
+Those calls must be replaced by helpers that operate from the derived shared
+top-stateless starts / leaves rather than from a recombined seed.
 
-Update `src/libote_stateful_leaf_gmw.cpp` so the worker begins from supplied
-shared chain starts and enters the hash-step rounds immediately.
+This is the most important coherence step:
 
-Current structure is effectively:
+- setup must build `PK.sl` from the same stateless internal semantics that the
+  signer uses when producing the hypertree XMSS signatures.
 
-- one start round
-- `W - 1` chain-step rounds
+### 5. Refactor the stateless secret-side helpers around direct starts
 
-Target structure:
+Introduce direct-start or direct-leaf helpers for the stateless side so that
+the signer no longer depends on the seed-based convenience functions.
 
-- `W - 1` chain-step rounds only
+Likely shape:
 
-That should reduce offline MPC work directly and simplify the worker.
+- FORS helper(s) that build secret-side auth material from direct shares or
+  direct starts;
+- XMSS helper(s) that sign / treehash from direct starts or direct leaves;
+- keep the existing seed-based helpers for cleartext reference code where
+  useful, but stop using them as the `full`-mode source of truth.
 
-### 6. Apply the same change to top-stateless leaf generation
+### 6. Keep persistence minimal
 
-Refactor the top-stateless setup path in `src/libote_prf_msg_gmw.cpp` so
-`secure_top_xmss_leaf_batch(...)` consumes party-local start shares instead of
-seed-derived starts.
+Do not add durable persisted stateless secret caches unless they are truly
+needed.
 
-This path is especially clean because only the public top leaves/root matter in
-the current PoC.
+Preferred direction:
 
-### 7. Update simulator setup and persistence
+- setup persists the public stateless artifacts already needed for `PK.sl`;
+- stateless signing derives its required secret-side material on demand from
+  the party shares already stored in the setup state.
 
-Update `src/simulator.cpp` and state persistence so setup stores and reloads
-the new share material correctly.
+The PoC goal is coherence and demonstrability first, not maximal stateless
+signing speed.
 
-Decisions needed:
+### 7. Update tests to assert public behavior, not old internal semantics
 
-- stateful path: persist enough share material to support signing from cached
-  chain values exactly as today
-- top-stateless path: likely no need to persist raw start shares once `PK.sl`
-  has been assembled
+Add or update tests for:
 
-The persistence layer should reflect the fact that setup no longer depends on a
-single "seed share for everything" abstraction.
+- `full` setup produces a valid `PK.sl` under the share-start path;
+- `sign-stateless` still verifies from a `full` setup;
+- mode persistence/enforcement still works;
+- the old temporary combined-seed path is no longer used by the active `full`
+  flow.
 
-### 8. Preserve signing semantics
+The tests should treat verifier success and internal path consistency as the
+correctness target.
 
-Signing should remain unchanged at the public interface.
+### 8. Measure both reduced and full paths again
 
-The signer already operates from cached chain-value shares after setup. That is
-good news: this refactor is mostly about setup generation, not online signing.
+After the stateless side is converted:
 
-The only expected signing changes are compatibility updates where the setup
-state layout changes.
+- re-run reduced `full` setup;
+- re-run reduced `sign-stateless`;
+- re-run at least one full-range `stateful_only` baseline for comparison;
+- if practical, run one full-range `full` setup/sign pass too.
 
-### 9. Update tests around the new boundary
+Record:
 
-Tests should stop asserting equivalence to the old seed-derived internal state
-and instead assert the correct public behavior:
+- `top_stateless_wots_ms`
+- `setup_total_ms`
+- `fors_grind_ms`
+- `fors_auth_build_ms`
+- `xmss_ht_ms`
+- `stateless_sign_total_ms`
 
-- setup produces a valid public key
-- sign/verify still succeeds
-- opened WOTS endpoints are consistent with the public key
-- stateful cache usage during signing is unchanged at the interface
-
-We should keep deterministic fixtures by fixing the per-party expansion seeds.
-
-### 10. Measure the setup impact
-
-After the refactor, re-measure:
-
-- stateful setup time
-- top-stateless setup time
-- full setup time
-
-Expected effect:
-
-- one leaf round disappears from the current libOTe worker
-- in the current `W = 4` setting, that removes roughly one quarter of the
-  per-leaf round structure before accounting for fixed overheads
-
-The exact gain will depend on OT setup and batching overhead.
-
-## Order of Execution
+## Execution Order
 
 Recommended order:
 
-1. add the new WOTS-start share types and derivation helper
-2. refactor the cleartext/reference path to consume direct starts
-3. refactor simulator setup and persistence types
-4. change `SecureKernels` to accept start-share inputs
-5. remove the start round from the libOTe stateful worker
-6. apply the same change to the top-stateless worker path
-7. update tests
-8. benchmark setup again
+1. switch `full`-mode top-stateless setup to the share-start source of truth;
+2. refactor stateless XMSS helpers away from combined-seed calls;
+3. refactor stateless FORS secret-side helpers away from combined-seed calls;
+4. wire the `full` stateless signer to those new helpers;
+5. update tests;
+6. re-measure reduced flows;
+7. run one broader validation pass.
 
 ## Main Risk
 
-The main risk is not verifier compatibility. The main risk is internal
-coherence:
+The main risk is no longer conceptual. The direction is chosen.
 
-- setup state format
-- kernel interfaces
-- reference/oracle behavior
-- test fixtures
+The main risk is internal consistency across three places:
 
-If those are changed consistently, the public protocol remains standard.
+- top-stateless setup;
+- stateless FORS secret-side generation;
+- stateless XMSS secret-side generation.
+
+If one of those still silently uses `combined.stateless_sk_seed` while the
+others move to share-start semantics, `full` mode will become internally
+incoherent.
 
 ## Success Criteria
 
-This refactor is successful if all of the following are true:
+This plan is successful if all of the following are true:
 
-- setup no longer derives WOTS chain starts from `seed_share`
-- setup MPC begins from directly shared chain starts
-- sign/verify behavior is unchanged at the public interface
-- public-key generation is measurably faster
-- code structure reflects the actual secret boundary more accurately
+- `full` mode no longer depends on `combined.stateless_sk_seed` for its active
+  top-stateless setup or stateless signing path;
+- `full` setup builds `PK.sl` from the share-start/XOR semantics;
+- `sign-stateless` remains verifier-compatible and passes verification;
+- the active `full` path uses the same stateless internal semantics in setup
+  and signing;
+- the resulting behavior is documented as the PoC's intended design.

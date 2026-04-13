@@ -796,8 +796,8 @@ Decision:
 
 Reason:
 
-- on 2026-04-11, a fresh-state setup on `this server` completed with the
-  full `q=1..HSF+1` stateful range in about `3111 s`;
+- on 2026-04-11, a fresh-state setup completed with the full
+  `q=1..HSF+1` stateful range in about `3111 s`;
 - the resulting persisted setup produced a valid first signature and a valid
   verifier result;
 - after that run, continuing to describe the default optional libOTe backend as
@@ -805,8 +805,9 @@ Reason:
 
 Follow-up:
 
-- replace the remaining cleartext-backed top stateless `PK.sl` derivation so
-  full setup, not just the stateful cache, is real MPC;
+- replace the remaining temporary combined-seed stateless path with the chosen
+  WOTS-start XOR semantics for `full` mode, so `PK.sl` setup and stateless
+  signing use the same internal boundary as the stateful path;
 - keep long setup runs durable, because full-range runs are now on the
   order of tens of minutes even before `PK.sl` moves into MPC.
 
@@ -847,8 +848,7 @@ Reason:
   - the cleartext reference/layout test slice,
   - reduced-range libOTe smokes at `top_xmss_leaf_range=1`, `2`, and `8`,
   - the reduced-range local fault runner,
-  - and one full setup run on `this server` with
-    `SHRINCS_LIBOTE_SETUP_THREADS=16`;
+  - and one full setup run with `SHRINCS_LIBOTE_SETUP_THREADS=16`;
 - that full run finished in about `5209 s` (`1h 26m 49s`), the resulting setup
   inspected cleanly, the first signature took about `1227 ms`, and verification
   returned `valid=true`.
@@ -857,6 +857,10 @@ Follow-up:
 
 - the full setup path now exists, but it badly misses the old one-minute target,
   so decide whether the next branch should target performance before CI;
+- the next correctness branch should not try to recover exact old
+  `combined.stateless_sk_seed` semantics internally; the chosen direction is to
+  make `full` verifier-compatible under the same WOTS-start XOR model already
+  used by the stateful path;
 - keep the reduced-range knobs for stateful and top-stateless leaves because
   they are now the practical way to validate faults and quick smokes;
 - harden the long libOTe runner path so multi-minute / hour-scale runs do
