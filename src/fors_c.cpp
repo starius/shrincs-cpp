@@ -111,6 +111,48 @@ namespace FORS_C {
         return sig;
     }
 
+    unsigned char* fors_sign_from_share_seeds(
+        const unsigned char* lhs_seed_share,
+        const unsigned char* rhs_seed_share,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        const unsigned char* r,
+        const uint32_t* indices)
+    {
+        unsigned char* sig = new unsigned char[FORS_SIGN_LEN];
+        memcpy(sig, r, R_LEN);
+        uint32_t offset = R_LEN;
+
+        for (uint32_t i = 0; i < K - 1; i++)
+        {
+            auto sk_i = fors_sk_gen_from_share_seeds(
+                lhs_seed_share,
+                rhs_seed_share,
+                hash_ctx,
+                adrs,
+                i,
+                indices[i]);
+            auto auth_i = fors_auth_path_from_share_seeds(
+                lhs_seed_share,
+                rhs_seed_share,
+                hash_ctx,
+                adrs,
+                i,
+                indices[i]);
+
+            memcpy(sig + offset, sk_i, N);
+            offset += N;
+
+            memcpy(sig + offset, auth_i, A * N);
+            offset += A * N;
+
+            delete[] sk_i;
+            delete[] auth_i;
+        }
+
+        return sig;
+    }
+
     unsigned char* fors_sk_gen(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t tree_idx, uint32_t leaf_idx)
     {
         setTypeAndClear(adrs, FORS_PRF);
@@ -122,6 +164,27 @@ namespace FORS_C {
         ctx = sha256_add_to_ctx(ctx, sk_seed, N);
         sha256_finalize(ctx, res);
 
+        return res;
+    }
+
+    unsigned char* fors_sk_gen_from_share_seeds(
+        const unsigned char* lhs_seed_share,
+        const unsigned char* rhs_seed_share,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        uint32_t tree_idx,
+        uint32_t leaf_idx)
+    {
+        auto lhs = fors_sk_gen(lhs_seed_share, hash_ctx, adrs, tree_idx, leaf_idx);
+        auto rhs = fors_sk_gen(rhs_seed_share, hash_ctx, adrs, tree_idx, leaf_idx);
+        unsigned char* res = new unsigned char[N];
+        for (uint32_t i = 0; i < N; i++)
+        {
+            res[i] = lhs[i] ^ rhs[i];
+        }
+
+        delete[] lhs;
+        delete[] rhs;
         return res;
     }
 
@@ -163,6 +226,72 @@ namespace FORS_C {
         return res;
     }
 
+    unsigned char* fors_treehash_from_share_seeds(
+        const unsigned char* lhs_seed_share,
+        const unsigned char* rhs_seed_share,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        uint32_t tree_idx,
+        uint32_t target_height,
+        uint32_t start_idx)
+    {
+        unsigned char* res = new unsigned char[N];
+
+        if (target_height == 0)
+        {
+            auto sk = fors_sk_gen_from_share_seeds(
+                lhs_seed_share,
+                rhs_seed_share,
+                hash_ctx,
+                adrs,
+                tree_idx,
+                start_idx);
+            setTypeAndClear(adrs, FORS_HASH);
+            setKeyPairAddress(adrs, tree_idx);
+            setTreeHeight(adrs, 0);
+            setTreeIndex(adrs, start_idx);
+
+            auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+            ctx = sha256_add_to_ctx(ctx, sk, N);
+            sha256_finalize(ctx, res);
+
+            delete[] sk;
+            return res;
+        }
+
+        auto left = fors_treehash_from_share_seeds(
+            lhs_seed_share,
+            rhs_seed_share,
+            hash_ctx,
+            adrs,
+            tree_idx,
+            target_height - 1,
+            start_idx);
+        auto right = fors_treehash_from_share_seeds(
+            lhs_seed_share,
+            rhs_seed_share,
+            hash_ctx,
+            adrs,
+            tree_idx,
+            target_height - 1,
+            start_idx + pow(2, target_height - 1));
+
+        setTypeAndClear(adrs, FORS_TREE);
+        setKeyPairAddress(adrs, tree_idx);
+        setTreeHeight(adrs, target_height);
+        setTreeIndex(adrs, start_idx >> target_height);
+
+        auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+        ctx = sha256_add_to_ctx(ctx, left, N);
+        ctx = sha256_add_to_ctx(ctx, right, N);
+        sha256_finalize(ctx, res);
+
+        delete[] left;
+        delete[] right;
+
+        return res;
+    }
+
     unsigned char* fors_auth_path(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t tree_idx, uint32_t leaf_idx)
     {
         unsigned char* auth = new unsigned char[A * N];
@@ -172,6 +301,34 @@ namespace FORS_C {
             uint32_t sibling_start = (leaf_idx ^ (1 << i)) & (0xFFFFFFF << i);
             tmp = fors_treehash(sk_seed, hash_ctx, adrs, tree_idx, i, sibling_start);
             memcpy(auth + N*i, tmp, N);
+            delete[] tmp;
+        }
+
+        return auth;
+    }
+
+    unsigned char* fors_auth_path_from_share_seeds(
+        const unsigned char* lhs_seed_share,
+        const unsigned char* rhs_seed_share,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        uint32_t tree_idx,
+        uint32_t leaf_idx)
+    {
+        unsigned char* auth = new unsigned char[A * N];
+        unsigned char* tmp;
+        for (uint32_t i = 0; i < A; i++)
+        {
+            uint32_t sibling_start = (leaf_idx ^ (1 << i)) & (0xFFFFFFF << i);
+            tmp = fors_treehash_from_share_seeds(
+                lhs_seed_share,
+                rhs_seed_share,
+                hash_ctx,
+                adrs,
+                tree_idx,
+                i,
+                sibling_start);
+            memcpy(auth + N * i, tmp, N);
             delete[] tmp;
         }
 

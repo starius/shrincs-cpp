@@ -102,11 +102,48 @@ namespace MPC
             return public_material;
         }
 
-        std::vector<unsigned char> derive_top_stateless_leaves_from_chain_starts(
-            const unsigned char* top_stateless_chain_starts,
-            const unsigned char* pk_seed)
+        std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints(
+            const unsigned char* endpoints,
+            const unsigned char* pk_seed,
+            uint32_t layer,
+            uint64_t tree_addr,
+            uint32_t idx)
         {
-            std::vector<unsigned char> top_stateless_leaves((1u << H_PRIME) * N);
+            std::array<unsigned char, N> leaf_bytes{};
+            unsigned char* adrs = new unsigned char[32]();
+
+            SHA256_CTX hash_ctx;
+            SHA256_Init(&hash_ctx);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
+            hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
+
+            setLayerAddress(adrs, layer);
+            setTreeAddress(adrs, 0, tree_addr);
+
+            auto leaf = WOTS_C::wots_public_key_from_endpoints(
+                endpoints,
+                hash_ctx,
+                adrs,
+                idx,
+                false);
+            std::memcpy(leaf_bytes.data(), leaf, N);
+
+            delete[] leaf;
+            delete[] adrs;
+            return leaf_bytes;
+        }
+
+        std::vector<unsigned char> derive_stateless_xmss_leaves_from_chain_starts(
+            const unsigned char* stateless_chain_starts,
+            const unsigned char* pk_seed,
+            uint32_t layer,
+            uint64_t tree_addr,
+            uint32_t h_prime)
+        {
+            const uint32_t leaf_count = 1u << h_prime;
+            std::vector<unsigned char> stateless_leaves(
+                static_cast<size_t>(leaf_count) * N);
             std::vector<unsigned char> stateless_chain_cache(L * W * N);
             std::vector<unsigned char> endpoints(L * N);
 
@@ -117,13 +154,13 @@ namespace MPC
             hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
             hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
 
-            setLayerAddress(adrs, D - 1);
-            setTreeAddress(adrs, 0, 0);
-            for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
+            setLayerAddress(adrs, layer);
+            setTreeAddress(adrs, 0, tree_addr);
+            for (uint32_t idx = 0; idx < leaf_count; idx++)
             {
                 const size_t start_offset = static_cast<size_t>(idx) * L * N;
                 WOTS_C::wots_chain_cache_from_starts(
-                    top_stateless_chain_starts + start_offset,
+                    stateless_chain_starts + start_offset,
                     hash_ctx,
                     adrs,
                     idx,
@@ -137,15 +174,20 @@ namespace MPC
                         N);
                 }
 
-                const auto leaf = derive_top_stateless_leaf_from_endpoints(
+                const auto leaf = derive_stateless_xmss_leaf_from_endpoints(
                     endpoints.data(),
                     pk_seed,
+                    layer,
+                    tree_addr,
                     idx);
-                memcpy(top_stateless_leaves.data() + idx * N, leaf.data(), N);
+                memcpy(
+                    stateless_leaves.data() + static_cast<size_t>(idx) * N,
+                    leaf.data(),
+                    N);
             }
 
             delete[] adrs;
-            return top_stateless_leaves;
+            return stateless_leaves;
         }
 
         StatefulSetupArtifacts assemble_stateful_setup_artifacts_common(
@@ -480,29 +522,12 @@ namespace MPC
         const unsigned char* pk_seed,
         uint32_t idx)
     {
-        std::array<unsigned char, N> leaf_bytes{};
-        unsigned char* adrs = new unsigned char[32]();
-
-        SHA256_CTX hash_ctx;
-        SHA256_Init(&hash_ctx);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 32);
-        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs, 16);
-
-        setLayerAddress(adrs, D - 1);
-        setTreeAddress(adrs, 0, 0);
-
-        auto leaf = WOTS_C::wots_public_key_from_endpoints(
+        return derive_stateless_xmss_leaf_from_endpoints(
             endpoints,
-            hash_ctx,
-            adrs,
-            idx,
-            false);
-        std::memcpy(leaf_bytes.data(), leaf, N);
-
-        delete[] leaf;
-        delete[] adrs;
-        return leaf_bytes;
+            pk_seed,
+            D - 1,
+            0,
+            idx);
     }
 
     std::vector<unsigned char> derive_top_stateless_leaves(
@@ -540,35 +565,58 @@ namespace MPC
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed)
     {
-        std::vector<unsigned char> top_stateless_chain_starts(
-            static_cast<size_t>(1u << H_PRIME) * L * N);
+        return derive_stateless_xmss_leaves_from_share_seeds(
+            lhs_wots_start_share_seed,
+            rhs_wots_start_share_seed,
+            pk_seed,
+            D - 1,
+            0,
+            H_PRIME);
+    }
+
+    std::vector<unsigned char> derive_stateless_xmss_leaves_from_share_seeds(
+        const unsigned char* lhs_stateless_seed_share,
+        const unsigned char* rhs_stateless_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t h_prime)
+    {
+        const uint32_t leaf_count = 1u << h_prime;
+        std::vector<unsigned char> stateless_chain_starts(
+            static_cast<size_t>(leaf_count) * L * N);
         std::vector<unsigned char> lhs_starts(L * N);
         std::vector<unsigned char> rhs_starts(L * N);
 
-        for (uint32_t idx = 0; idx < (1u << H_PRIME); idx++)
+        for (uint32_t idx = 0; idx < leaf_count; idx++)
         {
-            derive_wots_start_share_batch(
-                lhs_wots_start_share_seed,
+            derive_stateless_wots_start_share_batch(
+                lhs_stateless_seed_share,
                 pk_seed,
+                layer,
+                tree_addr,
                 idx,
-                false,
                 lhs_starts.data());
-            derive_wots_start_share_batch(
-                rhs_wots_start_share_seed,
+            derive_stateless_wots_start_share_batch(
+                rhs_stateless_seed_share,
                 pk_seed,
+                layer,
+                tree_addr,
                 idx,
-                false,
                 rhs_starts.data());
             xor_bytes(
                 lhs_starts.data(),
                 rhs_starts.data(),
                 lhs_starts.size(),
-                top_stateless_chain_starts.data() + static_cast<size_t>(idx) * L * N);
+                stateless_chain_starts.data() + static_cast<size_t>(idx) * L * N);
         }
 
-        return derive_top_stateless_leaves_from_chain_starts(
-            top_stateless_chain_starts.data(),
-            pk_seed);
+        return derive_stateless_xmss_leaves_from_chain_starts(
+            stateless_chain_starts.data(),
+            pk_seed,
+            layer,
+            tree_addr,
+            h_prime);
     }
 
     std::array<unsigned char, N> derive_stateful_only_sl_from_share_seeds(

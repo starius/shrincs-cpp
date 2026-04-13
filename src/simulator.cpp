@@ -5,6 +5,7 @@
 #include <stdexcept>
 
 #include "mpc/progress.h"
+#include "mpc/stateful_chain_layout.h"
 #include "mpc/state_store.h"
 
 namespace MPC
@@ -215,9 +216,11 @@ namespace MPC
         {
             log_setup_stage_start("top_stateless_wots");
             stage_start = std::chrono::steady_clock::now();
-            top_stateless_leaves = derive_top_stateless_leaves(
-                combined.stateless_sk_seed.data(),
-                combined.pk_seed.data());
+            // In full mode, the active stateless source of truth is the
+            // share-start/XOR path, not the legacy combined-seed helper.
+            top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(
+                setup.party0.secret_shares,
+                setup.party1.secret_shares);
             setup.metrics.top_stateless_wots_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - stage_start).count();
@@ -507,6 +510,10 @@ namespace MPC
             const auto combined = combine_dealerless_secret_shares(
                 setup.party0.secret_shares,
                 setup.party1.secret_shares);
+            const unsigned char* lhs_stateless_seed_share =
+                setup.party0.secret_shares.stateless_seed_share.data();
+            const unsigned char* rhs_stateless_seed_share =
+                setup.party1.secret_shares.stateless_seed_share.data();
 
             std::array<unsigned char, 32> adrs{};
             SHA256_CTX hash_ctx;
@@ -553,8 +560,9 @@ namespace MPC
             store1.bind_transcript(sid, result.transcript_hash);
 
             const auto fors_auth_start = std::chrono::steady_clock::now();
-            auto fors_sig = FORS_C::fors_sign_from_parts(
-                combined.stateless_sk_seed.data(),
+            auto fors_sig = FORS_C::fors_sign_from_share_seeds(
+                lhs_stateless_seed_share,
+                rhs_stateless_seed_share,
                 hash_ctx,
                 adrs.data(),
                 result.r.data(),
@@ -587,32 +595,83 @@ namespace MPC
             {
                 setLayerAddress(adrs.data(), layer);
                 setTreeAddress(adrs.data(), 0, tree_idx[layer]);
-                auto xmss_sig = XMSS::xmss_sign(
+                std::vector<unsigned char> current_tree_leaves;
+                const std::vector<unsigned char>* current_tree_leaves_ptr =
+                    &setup.public_artifacts.top_stateless_leaves;
+                if (layer < D - 1)
+                {
+                    current_tree_leaves =
+                        derive_stateless_xmss_leaves_from_share_seeds(
+                            lhs_stateless_seed_share,
+                            rhs_stateless_seed_share,
+                            setup.public_artifacts.pk.seed.data(),
+                            layer,
+                            tree_idx[layer],
+                            H_PRIME);
+                    current_tree_leaves_ptr = &current_tree_leaves;
+                }
+
+                std::vector<unsigned char> lhs_starts(L * N);
+                std::vector<unsigned char> rhs_starts(L * N);
+                std::vector<unsigned char> starts(L * N);
+                derive_stateless_wots_start_share_batch(
+                    lhs_stateless_seed_share,
+                    setup.public_artifacts.pk.seed.data(),
+                    layer,
+                    tree_idx[layer],
+                    leaf_idx[layer],
+                    lhs_starts.data());
+                derive_stateless_wots_start_share_batch(
+                    rhs_stateless_seed_share,
+                    setup.public_artifacts.pk.seed.data(),
+                    layer,
+                    tree_idx[layer],
+                    leaf_idx[layer],
+                    rhs_starts.data());
+                xor_vectors(lhs_starts, rhs_starts, starts.data());
+
+                auto wots_sig = WOTS_C::wots_sign_from_starts(
                     msg,
-                    combined.stateless_sk_seed.data(),
+                    N,
+                    starts.data(),
                     combined.sk_prf.data(),
                     setup.public_artifacts.pk.seed.data(),
                     setup.public_artifacts.pk.root.data(),
                     hash_ctx,
                     adrs.data(),
+                    leaf_idx[layer],
+                    false,
+                    true);
+                auto auth = XMSS::xmss_auth_path_from_leaves(
+                    current_tree_leaves_ptr->data(),
+                    hash_ctx,
+                    adrs.data(),
                     H_PRIME,
                     leaf_idx[layer]);
+
+                std::array<unsigned char, XMSS_SIGN_LEN> xmss_sig{};
+                memcpy(xmss_sig.data(), wots_sig, WOTS_SIGN_LEN);
+                memcpy(
+                    xmss_sig.data() + WOTS_SIGN_LEN,
+                    auth,
+                    H_PRIME * N);
                 memcpy(
                     ht_sig.get() + XMSS_SIGN_LEN * layer,
-                    xmss_sig,
+                    xmss_sig.data(),
                     XMSS_SIGN_LEN);
 
                 delete[] msg;
                 if (layer < D - 1)
                 {
-                    msg = XMSS::xmss_root(
-                        combined.stateless_sk_seed.data(),
+                    msg = XMSS::xmss_root_from_leaves(
+                        current_tree_leaves_ptr->data(),
                         hash_ctx,
                         adrs.data(),
                         H_PRIME);
                 }
 
-                delete[] xmss_sig;
+                delete[] auth;
+                delete[] wots_sig;
             }
             result.metrics.xmss_ht_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(

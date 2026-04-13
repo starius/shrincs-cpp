@@ -51,6 +51,13 @@ namespace MPC
         const unsigned char* endpoints,
         const unsigned char* pk_seed,
         uint32_t idx);
+    std::vector<unsigned char> derive_stateless_xmss_leaves_from_share_seeds(
+        const unsigned char* lhs_stateless_seed_share,
+        const unsigned char* rhs_stateless_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t h_prime);
     std::vector<unsigned char> derive_top_stateless_leaves(
         const unsigned char* sk_seed,
         const unsigned char* pk_seed);

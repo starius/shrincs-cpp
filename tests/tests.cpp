@@ -25,8 +25,8 @@ namespace {
     class ThrowingPrfKernels : public MPC::CleartextSimulatorKernels {
         public:
             std::array<unsigned char, R_LEN> secure_prf_msg(
-                const MPC::DealerlessSeedShares&,
-                const MPC::DealerlessSeedShares&,
+                const MPC::DealerlessSecretShares&,
+                const MPC::DealerlessSecretShares&,
                 const unsigned char*,
                 const std::vector<unsigned char>&) override
             {
@@ -466,35 +466,41 @@ TEST(StateStoreTest, RejectsRepeatedKeyMetadataOnLoad) {
     std::filesystem::remove(path);
 }
 
-TEST(MPCProtocolTest, DealerlessSeedCommitmentDetectsTampering) {
-    MPC::DealerlessSeedShares shares{};
-    shares.seed_share.fill(0x11);
+TEST(MPCProtocolTest, DealerlessSecretCommitmentDetectsTampering) {
+    MPC::DealerlessSecretShares shares{};
+    shares.wots_start_share_seed.fill(0x11);
+    shares.stateless_seed_share.fill(0x12);
     shares.prf_share.fill(0x22);
     shares.pk_seed_share.fill(0x33);
 
-    auto commitment = MPC::commit_dealerless_seed_shares(shares);
-    EXPECT_NO_THROW(MPC::verify_dealerless_seed_commitment(shares, commitment));
+    auto commitment = MPC::commit_dealerless_secret_shares(shares);
+    EXPECT_NO_THROW(MPC::verify_dealerless_secret_commitment(shares, commitment));
 
     shares.prf_share[0] ^= 0x01;
-    EXPECT_THROW(MPC::verify_dealerless_seed_commitment(shares, commitment), std::runtime_error);
+    EXPECT_THROW(MPC::verify_dealerless_secret_commitment(shares, commitment), std::runtime_error);
 }
 
-TEST(MPCProtocolTest, DealerlessSeedCombinationIsXor) {
-    MPC::DealerlessSeedShares lhs{};
-    MPC::DealerlessSeedShares rhs{};
+TEST(MPCProtocolTest, DealerlessSecretCombinationIsXor) {
+    MPC::DealerlessSecretShares lhs{};
+    MPC::DealerlessSecretShares rhs{};
 
     for (size_t i = 0; i < N; i++) {
-        lhs.seed_share[i] = static_cast<unsigned char>(i);
+        lhs.wots_start_share_seed[i] = static_cast<unsigned char>(i);
+        lhs.stateless_seed_share[i] = static_cast<unsigned char>(0x08 + i);
         lhs.prf_share[i] = static_cast<unsigned char>(0x10 + i);
         lhs.pk_seed_share[i] = static_cast<unsigned char>(0x20 + i);
-        rhs.seed_share[i] = static_cast<unsigned char>(0xFF - i);
+        rhs.wots_start_share_seed[i] = static_cast<unsigned char>(0xF7 - i);
+        rhs.stateless_seed_share[i] = static_cast<unsigned char>(0xFF - i);
         rhs.prf_share[i] = static_cast<unsigned char>(0xEF - i);
         rhs.pk_seed_share[i] = static_cast<unsigned char>(0xDF - i);
     }
 
-    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    auto combined = MPC::combine_dealerless_secret_shares(lhs, rhs);
     for (size_t i = 0; i < N; i++) {
-        EXPECT_EQ(combined.sk_seed[i], static_cast<unsigned char>(lhs.seed_share[i] ^ rhs.seed_share[i]));
+        EXPECT_EQ(
+            combined.stateless_sk_seed[i],
+            static_cast<unsigned char>(
+                lhs.stateless_seed_share[i] ^ rhs.stateless_seed_share[i]));
         EXPECT_EQ(combined.sk_prf[i], static_cast<unsigned char>(lhs.prf_share[i] ^ rhs.prf_share[i]));
         EXPECT_EQ(combined.pk_seed[i], static_cast<unsigned char>(lhs.pk_seed_share[i] ^ rhs.pk_seed_share[i]));
     }
@@ -539,18 +545,20 @@ TEST(MPCProtocolTest, PublicKeyIdBindsSeedAndRoot) {
 }
 
 TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
-    MPC::DealerlessSeedShares lhs{};
-    MPC::DealerlessSeedShares rhs{};
+    MPC::DealerlessSecretShares lhs{};
+    MPC::DealerlessSecretShares rhs{};
     for (size_t i = 0; i < N; i++) {
-        lhs.seed_share[i] = static_cast<unsigned char>(i);
+        lhs.wots_start_share_seed[i] = static_cast<unsigned char>(i);
+        lhs.stateless_seed_share[i] = static_cast<unsigned char>(0x10 + i);
         lhs.prf_share[i] = static_cast<unsigned char>(0x30 + i);
         lhs.pk_seed_share[i] = static_cast<unsigned char>(0x60 + i);
-        rhs.seed_share[i] = static_cast<unsigned char>(0x80 + i);
+        rhs.wots_start_share_seed[i] = static_cast<unsigned char>(0x80 + i);
+        rhs.stateless_seed_share[i] = static_cast<unsigned char>(0x90 + i);
         rhs.prf_share[i] = static_cast<unsigned char>(0xA0 + i);
         rhs.pk_seed_share[i] = static_cast<unsigned char>(0xC0 + i);
     }
 
-    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    auto combined = MPC::combine_dealerless_secret_shares(lhs, rhs);
     std::array<unsigned char, N> opt_rand;
     memcpy(opt_rand.data(), combined.pk_seed.data(), N);
 
@@ -573,25 +581,41 @@ TEST(MPCKernelTest, CleartextSecurePrfMatchesDirect) {
 }
 
 TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
-    MPC::DealerlessSeedShares lhs{};
-    MPC::DealerlessSeedShares rhs{};
+    MPC::DealerlessSecretShares lhs{};
+    MPC::DealerlessSecretShares rhs{};
     for (size_t i = 0; i < N; i++) {
-        lhs.seed_share[i] = static_cast<unsigned char>(0x11 + i);
+        lhs.wots_start_share_seed[i] = static_cast<unsigned char>(0x11 + i);
+        lhs.stateless_seed_share[i] = static_cast<unsigned char>(0x21 + i);
         lhs.prf_share[i] = static_cast<unsigned char>(0x31 + i);
         lhs.pk_seed_share[i] = static_cast<unsigned char>(0x51 + i);
-        rhs.seed_share[i] = static_cast<unsigned char>(0x91 + i);
+        rhs.wots_start_share_seed[i] = static_cast<unsigned char>(0x91 + i);
+        rhs.stateless_seed_share[i] = static_cast<unsigned char>(0xA1 + i);
         rhs.prf_share[i] = static_cast<unsigned char>(0xB1 + i);
         rhs.pk_seed_share[i] = static_cast<unsigned char>(0xD1 + i);
     }
 
-    auto combined = MPC::combine_dealerless_seed_shares(lhs, rhs);
+    auto combined = MPC::combine_dealerless_secret_shares(lhs, rhs);
     std::vector<unsigned char> share0;
     std::vector<unsigned char> share1;
     MPC::CleartextSimulatorKernels kernels;
     auto public_material = kernels.secure_wots_chain_batch(lhs, rhs, share0, share1);
     auto top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(lhs, rhs);
     auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
-    auto direct = MPC::derive_stateful_setup_artifacts(combined.sk_seed.data(), combined.pk_seed.data());
+    std::vector<unsigned char> stateful_chain_cache;
+    auto direct_public_material = MPC::derive_stateful_setup_public_material_from_share_seeds(
+        lhs.wots_start_share_seed.data(),
+        rhs.wots_start_share_seed.data(),
+        combined.pk_seed.data(),
+        &stateful_chain_cache);
+    auto direct_top_stateless_leaves = MPC::derive_top_stateless_leaves_from_share_seeds(
+        lhs.stateless_seed_share.data(),
+        rhs.stateless_seed_share.data(),
+        combined.pk_seed.data());
+    auto direct = MPC::assemble_stateful_setup_artifacts(
+        direct_public_material,
+        direct_top_stateless_leaves,
+        combined.pk_seed.data());
+    direct.stateful_chain_cache = stateful_chain_cache;
 
     ASSERT_EQ(share0.size(), direct.stateful_chain_cache.size());
     ASSERT_EQ(share1.size(), direct.stateful_chain_cache.size());
@@ -764,21 +788,6 @@ TEST(MPCStatefulChainLayoutTest, StatelessStartAndStepLayoutsMatchCurrentChainCa
         N) == 0);
 }
 
-TEST(MPCSetupTest, DeriveStatefulSetupMatchesCleartextRestore) {
-    PublicKey pk = PublicKey();
-    SecretKey sk = SecretKey();
-    State state = State();
-
-    shrincs_key_gen(pk, sk, state);
-
-    auto artifacts = MPC::derive_stateful_setup_artifacts(sk.seed.data(), pk.seed.data());
-
-    EXPECT_TRUE(memcmp(artifacts.sf.data(), sk.sf.data(), N) == 0);
-    EXPECT_TRUE(memcmp(artifacts.sl.data(), sk.sl.data(), N) == 0);
-    EXPECT_TRUE(memcmp(artifacts.pk.seed.data(), pk.seed.data(), N) == 0);
-    EXPECT_TRUE(memcmp(artifacts.pk.root.data(), pk.root.data(), N) == 0);
-}
-
 TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
     PublicKey pk = PublicKey();
     SecretKey sk = SecretKey();
@@ -789,8 +798,6 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
 
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x5A);
     state.q = 14;
-
-    auto direct_signature = shrincs_sign_stateful(message, sk, state);
     uint32_t q = state.q;
 
     unsigned char opt_rand[N];
@@ -829,10 +836,9 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
         artifacts.stateful_auth_cache.data() + MPC::stateful_auth_cache_offset(q));
 
     uint32_t sig_len = N + WOTS_SIGN_LEN + MPC::stateful_auth_length(q) * N;
-    EXPECT_EQ(memcmp(direct_signature, cached_signature, sig_len), 0);
+    EXPECT_TRUE(shrincs_verify(message, cached_signature, sig_len, artifacts.pk));
 
     delete[] adrs;
-    delete[] direct_signature;
     delete[] cached_signature;
 }
 
@@ -943,7 +949,9 @@ TEST(MPCSimulatorTest, WrongShareBurnsQ) {
     auto setup = MPC::simulate_local_setup(party0_log, party1_log);
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x77);
 
-    auto combined = MPC::combine_dealerless_seed_shares(setup.party0.seed_shares, setup.party1.seed_shares);
+    auto combined = MPC::combine_dealerless_secret_shares(
+        setup.party0.secret_shares,
+        setup.party1.secret_shares);
     std::array<unsigned char, N> opt_rand;
     memcpy(opt_rand.data(), setup.public_artifacts.pk.seed.data(), N);
 
@@ -1000,6 +1008,47 @@ TEST(MPCSimulatorTest, WrongShareBurnsQ) {
 
     std::filesystem::remove(party0_log);
     std::filesystem::remove(party1_log);
+}
+
+TEST(MPCSimulatorTest, FullSetupAndStatelessSignProduceStandardSignatures) {
+    auto workdir = std::filesystem::temp_directory_path() /
+        ("mpc-sim-full-" + std::to_string(::getpid()) + "-" +
+         std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto party0_log = (workdir / "party0.log").string();
+    auto party1_log = (workdir / "party1.log").string();
+    auto setup_dir = workdir / "saved";
+
+    auto setup = MPC::simulate_local_setup(
+        party0_log,
+        party1_log,
+        MPC::LocalSimulatorMode::FULL);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x5C);
+
+    auto result = MPC::simulate_local_stateless_sign(setup, message, "sid-stateless-1");
+    EXPECT_TRUE(shrincs_verify(
+        message,
+        result.signature.data(),
+        result.signature.size(),
+        setup.public_artifacts.pk));
+    EXPECT_FALSE(result.transcript_hash.empty());
+    EXPECT_EQ(setup.mode, MPC::LocalSimulatorMode::FULL);
+
+    MPC::save_local_simulator_setup(setup_dir.string(), setup);
+    auto loaded = MPC::load_local_simulator_setup(setup_dir.string());
+    EXPECT_EQ(loaded.mode, MPC::LocalSimulatorMode::FULL);
+    EXPECT_EQ(loaded.public_artifacts.top_stateless_leaves, setup.public_artifacts.top_stateless_leaves);
+
+    auto second = MPC::simulate_local_stateless_sign(
+        loaded,
+        message,
+        "sid-stateless-2");
+    EXPECT_TRUE(shrincs_verify(
+        message,
+        second.signature.data(),
+        second.signature.size(),
+        loaded.public_artifacts.pk));
+
+    std::filesystem::remove_all(workdir);
 }
 
 TEST(MPCSimulatorTest, SecurePrfFailureBurnsQAndNextSignAdvances) {
@@ -1280,14 +1329,15 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
         ("mpc-sim-" + std::to_string(::getpid()) + "-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
     auto party0_log = (workdir / "party0.log").string();
     auto party1_log = (workdir / "party1.log").string();
+    auto setup_dir = workdir / "saved";
 
     auto setup = MPC::simulate_local_setup(party0_log, party1_log);
-    MPC::save_local_simulator_setup(workdir.string(), setup);
-    auto loaded = MPC::load_local_simulator_setup(workdir.string());
+    MPC::save_local_simulator_setup(setup_dir.string(), setup);
+    auto loaded = MPC::load_local_simulator_setup(setup_dir.string());
 
     EXPECT_EQ(loaded.key_id, setup.key_id);
-    EXPECT_EQ(loaded.party0.state_log_path, party0_log);
-    EXPECT_EQ(loaded.party1.state_log_path, party1_log);
+    EXPECT_EQ(loaded.party0.state_log_path, (setup_dir / "party0.log").string());
+    EXPECT_EQ(loaded.party1.state_log_path, (setup_dir / "party1.log").string());
     EXPECT_EQ(loaded.party0.stateful_chain_cache_share, setup.party0.stateful_chain_cache_share);
     EXPECT_EQ(loaded.party1.stateful_chain_cache_share, setup.party1.stateful_chain_cache_share);
     EXPECT_EQ(loaded.public_artifacts.pk.seed, setup.public_artifacts.pk.seed);
@@ -1296,7 +1346,7 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     EXPECT_EQ(loaded.public_artifacts.sf, setup.public_artifacts.sf);
     EXPECT_EQ(loaded.public_artifacts.stateful_chain_commitments, setup.public_artifacts.stateful_chain_commitments);
 
-    auto inspect = MPC::local_simulator_inspect(workdir.string());
+    auto inspect = MPC::local_simulator_inspect(setup_dir.string());
     EXPECT_NE(inspect.find("key_id=" + setup.key_id), std::string::npos);
     EXPECT_NE(inspect.find("next_q_party0=1"), std::string::npos);
 
