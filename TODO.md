@@ -995,6 +995,25 @@ Required fix:
 - keep the public-coin `public_prf` grind outside MPC;
 - remeasure `full` only after the corrected signer is in place.
 
+Implementation plan:
+
+1. keep the current top-layer behavior:
+   - setup still builds and persists the top stateless tree;
+   - top-layer signing still authenticates against those setup-built public
+     leaves.
+2. replace the lower-layer auth shortcut inside
+   `secure_stateless_xmss_sign_layer(...)`:
+   - for non-top layers, build the full leaf set for the current
+     `(layer, tree_addr)`;
+   - derive the auth path from those leaves with `xmss_auth_path_from_leaves`;
+   - keep the selected-leaf signature path under the backend-owned secret-side
+     kernel boundary.
+3. add regression coverage:
+   - for the same lower `(layer, tree_addr)`, two different lower `leaf_idx`
+     values must reconstruct the same XMSS root.
+4. rerun reduced and unreduced `full` measurements only after that corrected
+   path is green.
+
 ## Next Implementation Steps
 
 1. Replace the lower-XMSS share-derived auth-path shortcut with honest lower
