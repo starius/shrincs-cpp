@@ -798,7 +798,7 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
 
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x5A);
     state.q = 14;
-    uint32_t q = state.q;
+    uint32_t q = state.q + 1;
 
     unsigned char opt_rand[N];
     memcpy(opt_rand, pk.seed.data(), N);
