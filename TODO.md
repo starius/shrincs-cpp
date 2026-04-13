@@ -970,3 +970,59 @@ Follow-up:
 2. Decide whether the current `full` timings are already enough for the PoC
    claim or whether `top_stateless_wots_ms` / `xmss_ht_ms` need another pass.
 3. Only then decide whether performance work or CI comes next.
+
+## Scheme Idea Backlog
+
+These are candidate SHRINCS modifications worth discussing, not adopted
+decisions.
+
+### A. Non-uniform stateless hypertree heights
+
+Idea:
+
+- keep total stateless height `HSL = 24`;
+- keep stateless signature size constant by keeping the total auth height the
+  same;
+- but redistribute the two stateless XMSS layer heights away from `12 + 12`,
+  for example to `16 + 8`;
+- choose the top height so the number of top-tree leaves is in the same range
+  as the stateful WOTS count, so top-tree setup cost is much closer to the
+  stateful setup cost.
+
+Why it is interesting:
+
+- the current full setup bottleneck is the top stateless layer;
+- with a top height of `8`, the top tree has `256` leaves, which is close to
+  the current stateful leaf counts:
+  - `SHRINCS-B`: `HSF + 1 = 159`
+  - `SHRINCS-L`: `HSF + 1 = 207`;
+- rough secret setup work for the top stateless layer would then drop by about
+  `16x` relative to the current height-12 top layer.
+
+Expected impact:
+
+- stateful signature size: unchanged;
+- stateless signature size: unchanged, because the total stateless auth height
+  stays `24`;
+- stateless capacity: unchanged, because total stateless height stays `24`;
+- setup time: likely much better;
+- stateless sign time: likely only mildly affected in the current MPC design,
+  because signing is now dominated by two selected-leaf kernels rather than by
+  tree-sized work.
+
+Main caveat:
+
+- this is not a local parameter tweak in the current codebase;
+- the implementation currently assumes uniform per-layer height almost
+  everywhere via `H_PRIME = HSL / D`;
+- doing this cleanly would require per-layer heights, per-layer signature
+  lengths, and nonuniform index parsing / offsets.
+
+Good first candidate to analyze:
+
+- use `16 + 8` for both `SHRINCS-B` and `SHRINCS-L`;
+- then compare:
+  - setup time reduction,
+  - stateless sign slowdown if any,
+  - code complexity,
+  - and whether the PoC story improves enough to justify the refactor.
