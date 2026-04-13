@@ -272,6 +272,7 @@ int main(int argc, char** argv)
                 std::cout << "xmss_layer" << layer << "_leaf_triple_generation_ms=" << layer_metrics.leaf_kernel_triple_generation_ms << "\n";
                 std::cout << "xmss_layer" << layer << "_leaf_circuit_eval_ms=" << layer_metrics.leaf_kernel_circuit_eval_ms << "\n";
                 std::cout << "xmss_layer" << layer << "_reveal_chain_values_ms=" << layer_metrics.reveal_chain_values_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_subtree_build_ms=" << layer_metrics.subtree_build_ms << "\n";
                 std::cout << "xmss_layer" << layer << "_auth_path_ms=" << layer_metrics.auth_path_ms << "\n";
                 std::cout << "xmss_layer" << layer << "_public_root_us=" << result.metrics.xmss_layer_public_root_us[layer] << "\n";
             }

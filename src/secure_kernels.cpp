@@ -180,19 +180,33 @@ namespace MPC
             metrics->leaf_kernel_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - wots_sign_start).count();
         }
-        std::array<unsigned char, H_PRIME * N> auth_bytes{};
-        unsigned char* auth = auth_bytes.data();
-        const auto auth_start = std::chrono::steady_clock::now();
+        unsigned char* auth = nullptr;
+        std::vector<unsigned char> subtree_leaves;
         if (public_tree_leaves.empty())
         {
-            derive_stateless_xmss_auth_path_from_share_seeds(
+            const auto subtree_start = std::chrono::steady_clock::now();
+            subtree_leaves = derive_stateless_xmss_leaves_from_share_seeds(
                 lhs.stateless_seed_share.data(),
                 rhs.stateless_seed_share.data(),
                 pk_seed,
                 layer,
                 tree_addr,
-                leaf_idx,
-                auth_bytes.data());
+                H_PRIME);
+            if (metrics != nullptr)
+            {
+                metrics->subtree_build_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - subtree_start).count();
+            }
+        }
+        const auto auth_start = std::chrono::steady_clock::now();
+        if (public_tree_leaves.empty())
+        {
+            auth = XMSS::xmss_auth_path_from_leaves(
+                subtree_leaves.data(),
+                hash_ctx,
+                adrs.data(),
+                H_PRIME,
+                leaf_idx);
         }
         else
         {
@@ -212,11 +226,7 @@ namespace MPC
         std::array<unsigned char, XMSS_SIGN_LEN> sig{};
         memcpy(sig.data(), wots_sig, WOTS_SIGN_LEN);
         memcpy(sig.data() + WOTS_SIGN_LEN, auth, H_PRIME * N);
-
-        if (!public_tree_leaves.empty())
-        {
-            delete[] auth;
-        }
+        delete[] auth;
         delete[] wots_sig;
         if (metrics != nullptr)
         {

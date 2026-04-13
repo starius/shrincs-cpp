@@ -636,6 +636,124 @@ TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
     EXPECT_EQ(assembled.pk.root, direct.pk.root);
 }
 
+TEST(MPCKernelTest, CleartextLowerStatelessXmssRootIsStableAcrossLeafIndices) {
+    MPC::DealerlessSecretShares lhs{};
+    MPC::DealerlessSecretShares rhs{};
+    for (size_t i = 0; i < N; i++) {
+        lhs.wots_start_share_seed[i] = static_cast<unsigned char>(0x12 + i);
+        lhs.stateless_seed_share[i] = static_cast<unsigned char>(0x32 + i);
+        lhs.prf_share[i] = static_cast<unsigned char>(0x52 + i);
+        lhs.pk_seed_share[i] = static_cast<unsigned char>(0x72 + i);
+        rhs.wots_start_share_seed[i] = static_cast<unsigned char>(0x92 + i);
+        rhs.stateless_seed_share[i] = static_cast<unsigned char>(0xB2 + i);
+        rhs.prf_share[i] = static_cast<unsigned char>(0xD2 + i);
+        rhs.pk_seed_share[i] = static_cast<unsigned char>(0xF2 + i);
+    }
+
+    auto combined = MPC::combine_dealerless_secret_shares(lhs, rhs);
+    auto public_material = MPC::derive_stateful_setup_public_material_from_share_seeds(
+        lhs.wots_start_share_seed.data(),
+        rhs.wots_start_share_seed.data(),
+        combined.pk_seed.data());
+    auto top_stateless_leaves = MPC::derive_top_stateless_leaves_from_share_seeds(
+        lhs.stateless_seed_share.data(),
+        rhs.stateless_seed_share.data(),
+        combined.pk_seed.data());
+    auto artifacts = MPC::assemble_stateful_setup_artifacts(
+        public_material,
+        top_stateless_leaves,
+        combined.pk_seed.data());
+
+    constexpr uint32_t kLayer = 0;
+    constexpr uint64_t kTreeAddr = 17;
+    constexpr uint32_t kLeafIdxA = 5;
+    constexpr uint32_t kLeafIdxB = 6;
+    std::vector<unsigned char> message(N, 0x44);
+
+    auto subtree_leaves = MPC::derive_stateless_xmss_leaves_from_share_seeds(
+        lhs.stateless_seed_share.data(),
+        rhs.stateless_seed_share.data(),
+        artifacts.pk.seed.data(),
+        kLayer,
+        kTreeAddr,
+        H_PRIME);
+
+    auto expected_root = [&]() {
+        std::array<unsigned char, 32> adrs{};
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, artifacts.pk.seed.data(), N);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+        setLayerAddress(adrs.data(), kLayer);
+        setTreeAddress(adrs.data(), 0, kTreeAddr);
+        auto root = XMSS::xmss_root_from_leaves(
+            subtree_leaves.data(),
+            hash_ctx,
+            adrs.data(),
+            H_PRIME);
+        std::array<unsigned char, N> out{};
+        std::memcpy(out.data(), root, N);
+        delete[] root;
+        return out;
+    }();
+
+    MPC::CleartextSimulatorKernels kernels;
+    auto sig_a = kernels.secure_stateless_xmss_sign_layer(
+        lhs,
+        rhs,
+        artifacts.pk.seed.data(),
+        artifacts.pk.root.data(),
+        message,
+        kLayer,
+        kTreeAddr,
+        kLeafIdxA,
+        {},
+        nullptr);
+    auto sig_b = kernels.secure_stateless_xmss_sign_layer(
+        lhs,
+        rhs,
+        artifacts.pk.seed.data(),
+        artifacts.pk.root.data(),
+        message,
+        kLayer,
+        kTreeAddr,
+        kLeafIdxB,
+        {},
+        nullptr);
+
+    auto reconstruct_root = [&](const std::array<unsigned char, XMSS_SIGN_LEN>& sig, uint32_t leaf_idx) {
+        std::array<unsigned char, 32> adrs{};
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, artifacts.pk.seed.data(), N);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+        hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+        setLayerAddress(adrs.data(), kLayer);
+        setTreeAddress(adrs.data(), 0, kTreeAddr);
+        auto root = XMSS::xmss_pk_from_sig(
+            sig.data(),
+            sig.data() + WOTS_SIGN_LEN,
+            message.data(),
+            artifacts.pk.seed.data(),
+            artifacts.pk.root.data(),
+            hash_ctx,
+            adrs.data(),
+            H_PRIME,
+            leaf_idx);
+        std::array<unsigned char, N> out{};
+        std::memcpy(out.data(), root, N);
+        delete[] root;
+        return out;
+    };
+
+    const auto root_a = reconstruct_root(sig_a, kLeafIdxA);
+    const auto root_b = reconstruct_root(sig_b, kLeafIdxB);
+    EXPECT_EQ(root_a, expected_root);
+    EXPECT_EQ(root_b, expected_root);
+    EXPECT_EQ(root_a, root_b);
+}
+
 TEST(MPCPrfMsgLayoutTest, StatefulLayoutMatchesCurrentTwoBlockEncoding) {
     std::array<unsigned char, N> sk_prf{};
     std::array<unsigned char, N> pk_seed{};

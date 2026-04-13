@@ -24,6 +24,7 @@ namespace MPC
         long long leaf_kernel_triple_generation_ms = 0;
         long long leaf_kernel_circuit_eval_ms = 0;
         long long reveal_chain_values_ms = 0;
+        long long subtree_build_ms = 0;
         long long auth_path_ms = 0;
         long long total_ms = 0;
     };
