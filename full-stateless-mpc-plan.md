@@ -118,10 +118,10 @@ With:
 Results:
 
 - `setup_total_ms=17778`
-- `fors_grind_ms=1823`
+- `fors_grind_ms=1354`
 - `fors_auth_build_ms=0`
-- `xmss_ht_ms=17943`
-- `stateless_sign_total_ms=19767`
+- `xmss_ht_ms=19122`
+- `stateless_sign_total_ms=20477`
 - `valid=true`
 
 ### Unreduced `full`
@@ -136,10 +136,10 @@ Results:
 - `stateful_wots_ms=147247`
 - `top_stateless_wots_ms=2851537`
 - `setup_total_ms=2998797`
-- `fors_grind_ms=2940`
+- `fors_grind_ms=455`
 - `fors_auth_build_ms=0`
-- `xmss_ht_ms=20233`
-- `stateless_sign_total_ms=23174`
+- `xmss_ht_ms=20483`
+- `stateless_sign_total_ms=20939`
 - `valid=true`
 
 ## Outcome

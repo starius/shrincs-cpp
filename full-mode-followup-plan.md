@@ -19,12 +19,23 @@ Current measured reference points:
   - first stateful sign wall-clock about `91 ms`
 - reduced `full`:
   - `setup_total_ms=17778`
-  - `stateless_sign_total_ms=19767`
+  - `stateless_sign_total_ms=20477`
   - `valid=true`
 - unreduced `full`:
   - `setup_total_ms=2998797`
-  - `stateless_sign_total_ms=23174`
+  - `stateless_sign_total_ms=20939`
   - `valid=true`
+
+Instrumented stateless-sign runs now show the shape of that sign cost:
+
+- FORS is negligible once the share-derived signature-shaped auth design is in
+  place;
+- the dominant sign cost is the pair of selected XMSS/WOTS leaf kernels, one
+  per layer;
+- each layer is roughly:
+  - `~40-60 ms` of `prf_msg`
+  - `~8.6-8.9 s` of selected-leaf kernel work
+  - about `0.1 s` of leaf-kernel circuit eval inside that total.
 
 ## Objective
 
@@ -76,7 +87,7 @@ Minimum useful metrics:
 The current dominant costs are:
 
 1. `top_stateless_wots_ms` for unreduced `full` setup
-2. `xmss_ht_ms` for stateless signing
+2. the two selected XMSS/WOTS leaf kernels inside `xmss_ht_ms`
 
 `fors_auth_build_ms` is no longer a hot spot after moving to
 signature-shaped share-derived auth material.

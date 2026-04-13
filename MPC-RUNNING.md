@@ -196,6 +196,14 @@ Stateless sign from a `full` setup:
 With no range env vars set, this is the current full-range backend-owned
 stateless signing path.
 
+The `sign-stateless` output now includes a layer-by-layer timing breakdown,
+including:
+
+- `fors_kernel_us`
+- `fors_pk_from_sig_us`
+- `xmss_layer0_*`
+- `xmss_layer1_*`
+
 Verify:
 
 ```bash

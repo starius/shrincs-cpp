@@ -902,12 +902,12 @@ Follow-up:
 - completed on 2026-04-13:
   - reduced `full` `sign-stateless` now verifies through the backend-owned
     stateless kernels with:
-    - `stateless_sign_total_ms=19767`
+    - `stateless_sign_total_ms=20477`
     - `fors_auth_build_ms=0`
-    - `xmss_ht_ms=17943`
+    - `xmss_ht_ms=19122`
   - unreduced `full` setup/sign/verify now also pass with:
     - `setup_total_ms=2998797`
-    - `stateless_sign_total_ms=23174`
+    - `stateless_sign_total_ms=20939`
     - `fors_auth_build_ms=0`;
 - the next branch is no longer correctness conversion, but measurement
   packaging and deciding whether performance work comes before CI.
@@ -935,6 +935,34 @@ Follow-up:
   benchmark runner;
 - if more optimization is needed before CI, treat `top_stateless_wots_ms` and
   `xmss_ht_ms` as the primary targets, not the public grind loop.
+
+### 42. Treat stateless sign as two selected-leaf XMSS kernels, not a FORS-heavy path
+
+Decision:
+
+- treat the current `full` stateless signer as dominated by two selected-leaf
+  XMSS/WOTS kernels, one per hypertree layer;
+- do not treat FORS as the first stateless optimization target anymore.
+
+Reason:
+
+- on 2026-04-13, instrumented reduced and unreduced `sign-stateless` runs
+  showed:
+  - `fors_kernel_us` about `25-26`
+  - `fors_pk_from_sig_us` about `19`
+  - each XMSS layer spending about `8.6-8.9 s` inside the selected-leaf kernel;
+- that means the earlier intuition that a single FORS step should dominate is
+  wrong for the current design;
+- the sign path is now effectively:
+  - public grind
+  - negligible FORS reconstruction
+  - two expensive selected-leaf WOTS/XMSS kernels.
+
+Follow-up:
+
+- if sign-time optimization is needed before CI, instrument or optimize the
+  selected-leaf kernel path first;
+- keep `top_stateless_wots_ms` as the main setup-side optimization target.
 
 ## Next Implementation Steps
 

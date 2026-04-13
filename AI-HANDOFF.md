@@ -135,12 +135,12 @@ Setup:
 
 `sign-stateless`:
 
-- `ctr=3671725`
-- `fors_grind_iterations=3671726`
-- `fors_grind_ms=1823`
+- `ctr=2708438`
+- `fors_grind_iterations=2708439`
+- `fors_grind_ms=1354`
 - `fors_auth_build_ms=0`
-- `xmss_ht_ms=17943`
-- `stateless_sign_total_ms=19767`
+- `xmss_ht_ms=19122`
+- `stateless_sign_total_ms=20477`
 - verify: `valid=true`
 
 ### Unreduced `full`
@@ -157,13 +157,52 @@ Setup:
 
 `sign-stateless`:
 
-- `ctr=5984824`
-- `fors_grind_iterations=5984825`
-- `fors_grind_ms=2940`
+- `ctr=913631`
+- `fors_grind_iterations=913632`
+- `fors_grind_ms=455`
 - `fors_auth_build_ms=0`
-- `xmss_ht_ms=20233`
-- `stateless_sign_total_ms=23174`
+- `xmss_ht_ms=20483`
+- `stateless_sign_total_ms=20939`
 - verify: `valid=true`
+
+### Stateless sign breakdown
+
+Fresh instrumented `sign-stateless` runs show that the dominant cost is not
+FORS.
+
+Reduced `full`:
+
+- `fors_kernel_us=26`
+- `fors_pk_from_sig_us=19`
+- `xmss_layer0_total_ms=10413`
+  - `xmss_layer0_prf_msg_ms=62`
+  - `xmss_layer0_wots_prepare_inputs_ms=1516`
+  - `xmss_layer0_leaf_kernel_ms=8834`
+  - `xmss_layer0_leaf_triple_generation_ms=8731`
+  - `xmss_layer0_leaf_circuit_eval_ms=100`
+- `xmss_layer1_total_ms=8708`
+  - `xmss_layer1_prf_msg_ms=39`
+  - `xmss_layer1_wots_prepare_inputs_ms=56`
+  - `xmss_layer1_leaf_kernel_ms=8611`
+  - `xmss_layer1_leaf_triple_generation_ms=8509`
+  - `xmss_layer1_leaf_circuit_eval_ms=99`
+
+Unreduced `full`:
+
+- `fors_kernel_us=25`
+- `fors_pk_from_sig_us=19`
+- `xmss_layer0_total_ms=10585`
+  - `xmss_layer0_prf_msg_ms=60`
+  - `xmss_layer0_wots_prepare_inputs_ms=1737`
+  - `xmss_layer0_leaf_kernel_ms=8788`
+  - `xmss_layer0_leaf_triple_generation_ms=8681`
+  - `xmss_layer0_leaf_circuit_eval_ms=104`
+- `xmss_layer1_total_ms=9897`
+  - `xmss_layer1_prf_msg_ms=40`
+  - `xmss_layer1_wots_prepare_inputs_ms=1212`
+  - `xmss_layer1_leaf_kernel_ms=8643`
+  - `xmss_layer1_leaf_triple_generation_ms=8540`
+  - `xmss_layer1_leaf_circuit_eval_ms=100`
 
 ## What The Numbers Mean
 
@@ -172,7 +211,9 @@ Setup:
 - the public grind is not the dominant stateless signing cost;
 - `fors_auth_build_ms` is no longer a hot spot after moving to
   signature-shaped share-derived auth material;
-- the current stateless sign hot spot is `xmss_ht_ms`;
+- FORS is effectively negligible now compared with the XMSS leg;
+- the current stateless sign hot spot is the pair of selected-leaf WOTS/XMSS
+  kernels, one per hypertree layer;
 - the current `full` setup hot spot is still the top-stateless offline stage
   (`top_stateless_wots_ms`).
 
