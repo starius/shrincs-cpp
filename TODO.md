@@ -899,17 +899,46 @@ Reason:
 
 Follow-up:
 
-- measure a broader `full` libOTe run if practical, because the current reduced
-  numbers prove correctness but not the eventual full-range cost;
-- add a dedicated `full`-mode stateless benchmark runner, because
-  `tools/mpc-libote-bench.sh` still measures the stateful sign path only;
-- treat `fors_auth_build_ms` as the first stateless optimization target if the
-  wider numbers are not yet acceptable;
-- only after that timing story is clear, decide how much CI /
-  developer-UX work is worth doing next.
+- completed on 2026-04-13:
+  - reduced `full` `sign-stateless` now verifies through the backend-owned
+    stateless kernels with:
+    - `stateless_sign_total_ms=19767`
+    - `fors_auth_build_ms=0`
+    - `xmss_ht_ms=17943`
+  - unreduced `full` setup/sign/verify now also pass with:
+    - `setup_total_ms=2998797`
+    - `stateless_sign_total_ms=23174`
+    - `fors_auth_build_ms=0`;
+- the next branch is no longer correctness conversion, but measurement
+  packaging and deciding whether performance work comes before CI.
+
+### 41. Use signature-shaped share-derived auth material for stateless signing
+
+Decision:
+
+- do not build or persist a full public FORS auth cache;
+- instead, derive FORS auth material and lower-XMSS auth material directly from
+  the two stateless share seeds as signature-shaped public outputs;
+- keep only the top XMSS auth path tied to the setup-built public top tree.
+
+Reason:
+
+- with `A=22`, a full FORS public cache is the wrong cost shape for this PoC;
+- the active signer only needs the selected signature-visible nodes, not a full
+  persisted stateless secret/public tree;
+- on 2026-04-13, both reduced and unreduced `full` sign/verify runs passed
+  after moving to this design, and `fors_auth_build_ms` dropped to `0`.
+
+Follow-up:
+
+- package the reduced and unreduced `full` measurement flow into a dedicated
+  benchmark runner;
+- if more optimization is needed before CI, treat `top_stateless_wots_ms` and
+  `xmss_ht_ms` as the primary targets, not the public grind loop.
 
 ## Next Implementation Steps
 
-1. Measure a broader `full` libOTe run if practical.
-2. Add a dedicated stateless benchmark path for `full`.
-3. Decide whether performance or CI comes next based on those numbers.
+1. Add a dedicated stateless benchmark path for `full`.
+2. Decide whether the current `full` timings are already enough for the PoC
+   claim or whether `top_stateless_wots_ms` / `xmss_ht_ms` need another pass.
+3. Only then decide whether performance work or CI comes next.

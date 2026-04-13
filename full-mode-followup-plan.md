@@ -2,71 +2,87 @@
 
 ## Current Status
 
-The stateless-side WOTS-start XOR conversion is now complete.
+The correctness-conversion branch is done.
 
 `full` mode now does all of the following under the chosen verifier-compatible
 share-start/share-seed model:
 
-- top-stateless setup derives `PK.sl` from the share-start path;
-- stateless FORS secret-side material derives from the two stateless share
-  seeds;
-- stateless XMSS secret-side material derives from the same share-start path;
-- the active `full` path no longer uses `combined.stateless_sk_seed` as the
-  semantic source of truth.
+- setup builds the stateful cache through the libOTe setup kernels;
+- setup builds the top-stateless public layer through the libOTe setup kernels;
+- `sign-stateless` uses backend-owned secret-side kernels end to end;
+- the public-coin `public_prf` grind stays outside MPC by design.
 
-The focused simulator correctness slice is green, and reduced libOTe
-`full`-mode setup plus `sign-stateless` now pass with verification.
+Current measured reference points:
+
+- `stateful_only` baseline:
+  - `setup_total_ms=150091`
+  - first stateful sign wall-clock about `91 ms`
+- reduced `full`:
+  - `setup_total_ms=17778`
+  - `stateless_sign_total_ms=19767`
+  - `valid=true`
+- unreduced `full`:
+  - `setup_total_ms=2998797`
+  - `stateless_sign_total_ms=23174`
+  - `valid=true`
 
 ## Objective
 
-The next branch should stop being about correctness conversion and become about
+The next branch should stop being about correctness and become about
 measurement and cost.
 
 The immediate goal is:
 
 - produce a defensible PoC timing story for `stateful_only` versus `full`;
-- understand where `full` mode is still expensive;
-- decide whether any more protocol work is needed before CI.
+- package the current measurement flow so it is not ad hoc;
+- decide whether any optimization work is needed before CI.
 
 ## Remaining Work
 
-### 1. Measure full-range `full` if practical
+### 1. Add a dedicated stateless benchmark path
 
-Run at least one wider libOTe `full` setup/sign pass beyond the current
-reduced-range validation if the runtime is still practical.
-
-Minimum useful output:
-
-- `setup_total_ms`
-- `top_stateless_wots_ms`
-- `fors_grind_ms`
-- `fors_auth_build_ms`
-- `xmss_ht_ms`
-- `stateless_sign_total_ms`
-
-### 2. Add a dedicated stateless benchmark path
-
-`tools/mpc-libote-bench.sh` currently benchmarks the stateful sign path only.
+`tools/mpc-libote-bench.sh` still measures the stateful sign path only.
 
 Add a dedicated runner or script flow for `full` mode that captures:
 
 - reduced `setup full`
 - reduced `sign-stateless`
 - verification
-- inspect output
+- unreduced `setup full`
+- unreduced `sign-stateless`
+- verification
 
-without requiring ad hoc manual command sequences.
+without requiring manual command sequences.
 
-### 3. Optimize the current hot spot only if needed
+### 2. Make the timing story repeatable
 
-The current reduced `full` measurements show that `fors_auth_build_ms` is still
-the dominant stateless cost, not the public grind loop.
+Run enough reduced and unreduced passes to separate:
 
-If the full-range `full` run is too slow, optimize in this order:
+- cold versus warm behavior;
+- setup versus sign costs;
+- stable costs versus one-off rebuild noise.
 
-1. `fors_auth_build_ms`
-2. top-stateless offline setup cost
-3. only then smaller setup/sign plumbing overheads
+Minimum useful metrics:
+
+- `stateful_wots_ms`
+- `top_stateless_wots_ms`
+- `fors_grind_ms`
+- `xmss_ht_ms`
+- `stateless_sign_total_ms`
+- end-to-end wall-clock
+
+### 3. Optimize only if the PoC story needs it
+
+The current dominant costs are:
+
+1. `top_stateless_wots_ms` for unreduced `full` setup
+2. `xmss_ht_ms` for stateless signing
+
+`fors_auth_build_ms` is no longer a hot spot after moving to
+signature-shaped share-derived auth material.
+
+If the PoC can already make its point with the current numbers, prefer moving
+to measurement packaging instead of more protocol work.
 
 ### 4. Delay CI until the timing story is settled
 
@@ -76,17 +92,15 @@ how much CI and developer-UX work is worth doing.
 Until then:
 
 - keep the repo runnable entirely under `nix develop`;
-- keep the quick reduced-range validation knobs;
+- keep the reduced-range validation knobs;
 - treat CI as follow-on work, not the current branch goal.
 
 ## Success Criteria
 
 This follow-up plan is done when:
 
-- the branch has at least one current `stateful_only` baseline timing;
-- the branch has at least one current reduced `full` timing;
-- if practical, the branch has one broader `full` timing;
-- the dominant remaining stateless cost is identified clearly enough to guide
-  the next optimization branch;
-- the repo can explain the current PoC honestly without relying on stale plan
-  text.
+- the branch has a repeatable `stateful_only` baseline timing;
+- the branch has a repeatable reduced `full` timing;
+- the branch has a repeatable unreduced `full` timing;
+- the repo has a non-ad-hoc stateless benchmark path;
+- it is clear whether performance work or CI is the next better investment.

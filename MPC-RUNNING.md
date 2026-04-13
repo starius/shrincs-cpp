@@ -153,16 +153,19 @@ export SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ```
 
+This exercises the current backend-owned stateless signer with reduced setup
+coverage.
+
 ## Full Setup / Pubkey Generation
 
 Inside `nix develop`:
 
 ```bash
 export SHRINCS_LIBOTE_SETUP_THREADS=16
-./tools/mpc-simulator-libote.sh setup /tmp/mpc-sim-full
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-sim-full full
 ```
 
-This is the long-running stateful setup and public-key-generation path.
+This is the long-running full setup and public-key-generation path.
 
 ## Inspect, Sign, Verify
 
@@ -189,6 +192,9 @@ Stateless sign from a `full` setup:
   sid-stateless-1 \
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ```
+
+With no range env vars set, this is the current full-range backend-owned
+stateless signing path.
 
 Verify:
 
@@ -232,7 +238,10 @@ The bench output includes:
 - setup wall-clock timings.
 
 `./tools/mpc-libote-bench.sh` currently measures the stateful sign path only.
-For reduced `full`-mode stateless timings, run the explicit flow:
+For the current backend-owned `full`-mode stateless timings, run the explicit
+flows below.
+
+Reduced `full`:
 
 ```bash
 export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1
@@ -245,4 +254,19 @@ export SHRINCS_LIBOTE_SETUP_THREADS=16
   sid-stateless \
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-full-reduced
+```
+
+Unreduced `full`:
+
+```bash
+unset SHRINCS_LIBOTE_STATEFUL_Q_RANGE
+unset SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE
+export SHRINCS_LIBOTE_SETUP_THREADS=16
+
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-full full
+./tools/mpc-simulator-libote.sh sign-stateless \
+  /tmp/mpc-full \
+  sid-stateless \
+  000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+./tools/mpc-simulator-libote.sh inspect /tmp/mpc-full
 ```

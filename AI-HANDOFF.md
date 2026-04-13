@@ -5,10 +5,13 @@ Read these first:
 - [AGENTS.md](./AGENTS.md)
 - [MPC-RUNNING.md](./MPC-RUNNING.md)
 - [full-mode-followup-plan.md](./full-mode-followup-plan.md)
+- [full-stateless-mpc-plan.md](./full-stateless-mpc-plan.md)
 - [stateful-mpc-plan.md](./stateful-mpc-plan.md)
 - [TODO.md](./TODO.md)
 
 ## Current Status
+
+As of 2026-04-13, the `full`-mode stateless MPC plan is complete.
 
 This branch now has two persisted simulator modes:
 
@@ -19,24 +22,31 @@ Both are saved in `mode.txt`, shown by `inspect`, and enforced at sign time.
 
 The important protocol milestone is now complete:
 
-- `full` mode no longer uses `combined.stateless_sk_seed` as the active source
-  of truth for top-stateless setup or stateless signing;
-- top-stateless setup now uses the chosen share-start/XOR model;
-- stateless FORS and XMSS secret-side helpers now derive from the two party
-  stateless shares;
-- the share-seed FORS auth path was rewritten to an iterative bottom-up form so
-  the ASan simulator test no longer explodes memory.
+- `full` setup builds both the stateful cache and the top-stateless public
+  layer through the active libOTe setup kernels;
+- `sign-stateless` now uses backend-owned secret-side kernels for all
+  secret-dependent stateless work;
+- the public-coin `public_prf` grind remains outside MPC by design;
+- top-stateless setup and stateless signing both follow the chosen
+  verifier-compatible share-start/share-seed model;
+- the active `full` path no longer depends on
+  `combined.stateless_sk_seed` as the semantic source of truth.
+
+One discarded design is important context:
+
+- a setup-time public FORS auth cache was the wrong direction;
+- with `A=22`, a full FORS public cache is impractical;
+- the working design is to derive FORS and lower-XMSS auth material directly
+  as signature-shaped public outputs from the two stateless share seeds.
 
 ## Most Relevant Recent Commits
 
 - `ead23a2` `Add persisted full-mode setup switch`
 - `2be015d` `Add full-mode stateless signing path`
-- `5cf9062` `Make MPC tooling flake-shell-only`
 - `bda435b` `Refocus WOTS start XOR plan on full mode`
 - `e229fdd` `Move full mode to share-start stateless path`
-- `29b99f1` `Fix stale q assumption in setup test`
-- `ef58d24` `Fix setup test to use MPC public root`
-- `bda8c15` `Stabilize full-mode FORS auth path`
+- `da73086` `Route stateless signing through secure kernels`
+- `a349252` `Make full stateless sign fully backend-owned`
 
 ## Mode Summary
 
@@ -56,13 +66,14 @@ This is the stateless-capable mode.
 - setup runs the real MPC-backed stateful WOTS/cache generation;
 - setup also builds the real top-stateless public layer under the chosen
   share-start/XOR semantics;
-- `sign-stateless` works;
+- `sign-stateless` works through backend-owned stateless kernels;
 - stateless signing keeps the public-coin `public_prf` grind design.
 
 ## Relevant Code Paths
 
-- [include/mpc/protocol.h](./include/mpc/protocol.h)
-- [src/protocol.cpp](./src/protocol.cpp)
+- [include/mpc/secure_kernels.h](./include/mpc/secure_kernels.h)
+- [src/secure_kernels.cpp](./src/secure_kernels.cpp)
+- [src/libote_prf_msg_gmw.cpp](./src/libote_prf_msg_gmw.cpp)
 - [include/mpc/stateful_chain_layout.h](./include/mpc/stateful_chain_layout.h)
 - [src/stateful_chain_layout.cpp](./src/stateful_chain_layout.cpp)
 - [include/mpc/stateful_setup.h](./include/mpc/stateful_setup.h)
@@ -85,14 +96,15 @@ Focused simulator correctness slice passed:
 - `MPCSimulatorTest.FullSetupAndStatelessSignProduceStandardSignatures`
 - `MPCPersistenceTest.SaveLoadSimulatorSetupRoundTrip`
 
-That run completed in about `50342 ms` under the ASan test binary.
-
 Additional libOTe validation now confirmed:
 
 - `stateful_only` libOTe smoke passed;
 - reduced `full` libOTe `setup` passed;
 - reduced `full` libOTe `sign-stateless` passed;
-- reduced `full` libOTe `verify` returned `valid=true`.
+- reduced `full` `verify` returned `valid=true`;
+- unreduced `full` `setup` completed with no range shortcuts;
+- unreduced `full` `sign-stateless` passed;
+- unreduced `full` `verify` returned `valid=true`.
 
 ## Latest Measurements
 
@@ -116,44 +128,60 @@ Reduced run with:
 
 Setup:
 
-- `stateful_wots_ms=8759`
-- `top_stateless_wots_ms=8858`
+- `stateful_wots_ms=8815`
+- `top_stateless_wots_ms=8954`
 - `public_assembly_ms=6`
-- `setup_total_ms=17627`
-- setup wall-clock: `17641 ms`
+- `setup_total_ms=17778`
 
 `sign-stateless`:
 
-- `ctr=483427`
-- `fors_grind_iterations=483428`
-- `fors_grind_ms=241`
-- `fors_auth_build_ms=9989`
-- `xmss_ht_ms=669`
-- `stateless_sign_total_ms=10901`
-- sign wall-clock: `10913 ms`
+- `ctr=3671725`
+- `fors_grind_iterations=3671726`
+- `fors_grind_ms=1823`
+- `fors_auth_build_ms=0`
+- `xmss_ht_ms=17943`
+- `stateless_sign_total_ms=19767`
 - verify: `valid=true`
 
-Inspect after the reduced stateless sign:
+### Unreduced `full`
 
-- `mode=full`
-- `stateless_sessions_party0=1`
-- `stateless_sessions_party1=1`
+Full-range run with `SHRINCS_LIBOTE_SETUP_THREADS=16` and no range shortcuts:
+
+Setup:
+
+- `stateful_wots_ms=147247`
+- `top_stateless_wots_ms=2851537`
+- `public_assembly_ms=10`
+- `setup_total_ms=2998797`
+- setup wall-clock: about `49m 59s`
+
+`sign-stateless`:
+
+- `ctr=5984824`
+- `fors_grind_iterations=5984825`
+- `fors_grind_ms=2940`
+- `fors_auth_build_ms=0`
+- `xmss_ht_ms=20233`
+- `stateless_sign_total_ms=23174`
+- verify: `valid=true`
 
 ## What The Numbers Mean
 
-- The stateless-side share-start/XOR conversion is no longer just a plan; it is
-  the active `full` path.
-- The reduced `full` timing confirms that the public grind is not the dominant
-  cost right now.
-- The current stateless hot spot is `fors_auth_build_ms`, not `fors_grind_ms`.
-- `stateful_only` remains the fast baseline, while `full` is now the coherent
-  stateless-capable PoC mode.
+- the `full` stateless sign number is now meaningful under the chosen
+  public-grind design;
+- the public grind is not the dominant stateless signing cost;
+- `fors_auth_build_ms` is no longer a hot spot after moving to
+  signature-shaped share-derived auth material;
+- the current stateless sign hot spot is `xmss_ht_ms`;
+- the current `full` setup hot spot is still the top-stateless offline stage
+  (`top_stateless_wots_ms`).
 
 ## Remaining Work
 
 The next branch should focus on:
 
-1. broader `full`-mode measurement if practical;
-2. a dedicated stateless benchmark runner;
-3. `fors_auth_build_ms` optimization if the wider numbers require it;
+1. a dedicated stateless benchmark runner;
+2. repeatable reduced and unreduced timing passes;
+3. deciding whether to optimize `top_stateless_wots_ms` / `xmss_ht_ms`
+   before CI;
 4. CI only after the timing story is stable enough for the PoC claim.
