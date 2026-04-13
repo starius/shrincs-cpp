@@ -65,10 +65,18 @@ namespace MPC
         long long grind_commit_reveal_ms = 0;
         long long public_prf_derivation_ms = 0;
         long long fors_grind_ms = 0;
+        long long transcript_bind_ms = 0;
         long long fors_auth_build_ms = 0;
+        long long signature_assembly_ms = 0;
+        long long self_verify_ms = 0;
+        long long session_consume_ms = 0;
         long long xmss_ht_ms = 0;
         long long total_ms = 0;
+        long long fors_kernel_us = 0;
+        long long fors_pk_from_sig_us = 0;
         uint32_t fors_grind_iterations = 0;
+        std::array<SecureStatelessXmssSignLayerMetrics, D> xmss_layer_metrics{};
+        std::array<long long, D> xmss_layer_public_root_us{};
     };
 
     struct LocalSimulatorStatelessSignResult

@@ -547,22 +547,29 @@ namespace MPC
             transcript.digest = result.digest;
             transcript.ctr = result.ctr;
             transcript.indices = result.indices;
+            const auto transcript_bind_start = std::chrono::steady_clock::now();
             result.transcript_hash =
                 stateless_signing_transcript_hash_hex(transcript);
             store0.bind_transcript(sid, result.transcript_hash);
             store1.bind_transcript(sid, result.transcript_hash);
+            result.metrics.transcript_bind_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - transcript_bind_start).count();
 
             const auto fors_auth_start = std::chrono::steady_clock::now();
+            SecureForsSignMetrics fors_metrics{};
             auto fors_sig = kernels.secure_fors_sign(
                 setup.party0.secret_shares,
                 setup.party1.secret_shares,
                 setup.public_artifacts.pk.seed.data(),
                 result.r,
                 result.indices,
-                {});
+                {},
+                &fors_metrics);
             result.metrics.fors_auth_build_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - fors_auth_start).count();
+            result.metrics.fors_kernel_us = fors_metrics.total_us;
 
             std::array<uint32_t, D> tree_idx{};
             std::array<uint32_t, D> leaf_idx{};
@@ -576,11 +583,15 @@ namespace MPC
                 adrs.data(),
                 0,
                 tree_idx[0] * static_cast<uint32_t>(1u << H_PRIME) + leaf_idx[0]);
+            const auto fors_pk_start = std::chrono::steady_clock::now();
             auto msg = FORS_C::fors_pk_from_sig(
                 fors_sig.data(),
                 result.indices.data(),
                 hash_ctx,
                 adrs.data());
+            result.metrics.fors_pk_from_sig_us =
+                std::chrono::duration_cast<std::chrono::microseconds>(
+                    std::chrono::steady_clock::now() - fors_pk_start).count();
 
             const auto xmss_start = std::chrono::steady_clock::now();
             auto ht_sig = std::make_unique<unsigned char[]>(XMSS_SIGN_LEN * D);
@@ -594,6 +605,7 @@ namespace MPC
                 const auto& public_tree_leaves =
                     layer + 1 == D ? setup.public_artifacts.top_stateless_leaves
                                    : empty_tree_leaves;
+                auto& layer_metrics = result.metrics.xmss_layer_metrics[layer];
                 auto xmss_sig = kernels.secure_stateless_xmss_sign_layer(
                     setup.party0.secret_shares,
                     setup.party1.secret_shares,
@@ -603,7 +615,8 @@ namespace MPC
                     layer,
                     tree_idx[layer],
                     leaf_idx[layer],
-                    public_tree_leaves);
+                    public_tree_leaves,
+                    &layer_metrics);
                 memcpy(
                     ht_sig.get() + XMSS_SIGN_LEN * layer,
                     xmss_sig.data(),
@@ -611,6 +624,7 @@ namespace MPC
 
                 if (layer < D - 1)
                 {
+                    const auto next_msg_start = std::chrono::steady_clock::now();
                     auto next_msg = XMSS::xmss_pk_from_sig(
                         xmss_sig.data(),
                         xmss_sig.data() + WOTS_SIGN_LEN,
@@ -621,6 +635,9 @@ namespace MPC
                         adrs.data(),
                         H_PRIME,
                         leaf_idx[layer]);
+                    result.metrics.xmss_layer_public_root_us[layer] =
+                        std::chrono::duration_cast<std::chrono::microseconds>(
+                            std::chrono::steady_clock::now() - next_msg_start).count();
                     current_msg.assign(next_msg, next_msg + N);
                     delete[] next_msg;
                 }
@@ -629,6 +646,7 @@ namespace MPC
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - xmss_start).count();
 
+            const auto assembly_start = std::chrono::steady_clock::now();
             result.signature.resize(SL_SIZE);
             memcpy(
                 result.signature.data(),
@@ -642,7 +660,11 @@ namespace MPC
                 result.signature.data() + N + FORS_SIGN_LEN,
                 ht_sig.get(),
                 XMSS_SIGN_LEN * D);
+            result.metrics.signature_assembly_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - assembly_start).count();
 
+            const auto verify_start = std::chrono::steady_clock::now();
             if (!SHRINCS::shrincs_verify(
                     message,
                     result.signature.data(),
@@ -651,9 +673,16 @@ namespace MPC
             {
                 throw std::runtime_error("Local simulator produced an invalid stateless signature");
             }
+            result.metrics.self_verify_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - verify_start).count();
 
+            const auto consume_start = std::chrono::steady_clock::now();
             store0.consume(sid);
             store1.consume(sid);
+            result.metrics.session_consume_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - consume_start).count();
 
             result.metrics.total_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(

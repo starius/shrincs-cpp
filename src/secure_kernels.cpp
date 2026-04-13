@@ -1,5 +1,7 @@
 #include "mpc/secure_kernels.h"
 
+#include <chrono>
+
 #include "mpc/stateful_chain_layout.h"
 #include "shrincs.h"
 
@@ -79,8 +81,10 @@ namespace MPC
         const unsigned char* pk_seed,
         const std::array<unsigned char, R_LEN>& r,
         const std::array<uint32_t, K>& indices,
-        const std::vector<unsigned char>&)
+        const std::vector<unsigned char>&,
+        SecureForsSignMetrics* metrics)
     {
+        const auto total_start = std::chrono::steady_clock::now();
         std::array<unsigned char, 32> adrs{};
         SHA256_CTX hash_ctx;
         SHA256_Init(&hash_ctx);
@@ -97,6 +101,11 @@ namespace MPC
             indices.data());
         std::vector<unsigned char> out(sig, sig + FORS_SIGN_LEN);
         delete[] sig;
+        if (metrics != nullptr)
+        {
+            metrics->total_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                std::chrono::steady_clock::now() - total_start).count();
+        }
         return out;
     }
 
@@ -110,10 +119,13 @@ namespace MPC
         uint32_t layer,
         uint64_t tree_addr,
         uint32_t leaf_idx,
-        const std::vector<unsigned char>& public_tree_leaves)
+        const std::vector<unsigned char>& public_tree_leaves,
+        SecureStatelessXmssSignLayerMetrics* metrics)
     {
+        const auto total_start = std::chrono::steady_clock::now();
         const auto combined = combine_dealerless_secret_shares(lhs, rhs);
 
+        const auto start_share_start = std::chrono::steady_clock::now();
         std::vector<unsigned char> lhs_starts(L * N);
         std::vector<unsigned char> rhs_starts(L * N);
         std::vector<unsigned char> starts(L * N);
@@ -135,6 +147,11 @@ namespace MPC
         {
             starts[i] = lhs_starts[i] ^ rhs_starts[i];
         }
+        if (metrics != nullptr)
+        {
+            metrics->start_share_derivation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - start_share_start).count();
+        }
 
         std::array<unsigned char, 32> adrs{};
         SHA256_CTX hash_ctx;
@@ -145,6 +162,7 @@ namespace MPC
         setLayerAddress(adrs.data(), layer);
         setTreeAddress(adrs.data(), 0, tree_addr);
 
+        const auto wots_sign_start = std::chrono::steady_clock::now();
         auto wots_sig = WOTS_C::wots_sign_from_starts(
             message.data(),
             message.size(),
@@ -157,8 +175,14 @@ namespace MPC
             leaf_idx,
             false,
             true);
+        if (metrics != nullptr)
+        {
+            metrics->leaf_kernel_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - wots_sign_start).count();
+        }
         std::array<unsigned char, H_PRIME * N> auth_bytes{};
         unsigned char* auth = auth_bytes.data();
+        const auto auth_start = std::chrono::steady_clock::now();
         if (public_tree_leaves.empty())
         {
             derive_stateless_xmss_auth_path_from_share_seeds(
@@ -179,6 +203,11 @@ namespace MPC
                 H_PRIME,
                 leaf_idx);
         }
+        if (metrics != nullptr)
+        {
+            metrics->auth_path_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - auth_start).count();
+        }
 
         std::array<unsigned char, XMSS_SIGN_LEN> sig{};
         memcpy(sig.data(), wots_sig, WOTS_SIGN_LEN);
@@ -189,6 +218,11 @@ namespace MPC
             delete[] auth;
         }
         delete[] wots_sig;
+        if (metrics != nullptr)
+        {
+            metrics->total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                std::chrono::steady_clock::now() - total_start).count();
+        }
         return sig;
     }
 

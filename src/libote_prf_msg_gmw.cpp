@@ -38,6 +38,18 @@ namespace
 {
     using namespace osuCrypto;
 
+    long long sum_leaf_step_metric(
+        const MPC::LibOteStatefulLeafGmwMetrics& metrics,
+        long long MPC::LibOteSha256GmwBatchMetrics::* field)
+    {
+        long long total = 0;
+        for (const auto& round : metrics.step_rounds)
+        {
+            total += round.*field;
+        }
+        return total;
+    }
+
     struct BitShare
     {
         bool left = false;
@@ -1028,8 +1040,10 @@ namespace
                 const unsigned char* pk_seed,
                 const std::array<unsigned char, R_LEN>& r,
                 const std::array<uint32_t, K>& indices,
-                const std::vector<unsigned char>&) override
+                const std::vector<unsigned char>&,
+                MPC::SecureForsSignMetrics* metrics) override
             {
+                const auto total_start = std::chrono::steady_clock::now();
                 std::array<unsigned char, 32> adrs{};
                 SHA256_CTX hash_ctx;
                 SHA256_Init(&hash_ctx);
@@ -1046,6 +1060,11 @@ namespace
                     indices.data());
                 std::vector<unsigned char> out(sig, sig + FORS_SIGN_LEN);
                 delete[] sig;
+                if (metrics != nullptr)
+                {
+                    metrics->total_us = std::chrono::duration_cast<std::chrono::microseconds>(
+                        std::chrono::steady_clock::now() - total_start).count();
+                }
                 return out;
             }
 
@@ -1058,14 +1077,22 @@ namespace
                 uint32_t layer,
                 uint64_t tree_addr,
                 uint32_t leaf_idx,
-                const std::vector<unsigned char>& public_tree_leaves) override
+                const std::vector<unsigned char>& public_tree_leaves,
+                MPC::SecureStatelessXmssSignLayerMetrics* metrics) override
             {
+                const auto total_start = std::chrono::steady_clock::now();
+
+                MPC::LibOtePrfMsgGmwMetrics prf_metrics{};
                 auto r = MPC::libote_secure_prf_msg_gmw(
                     lhs.prf_share,
                     rhs.prf_share,
                     pk_seed,
                     message,
-                    nullptr);
+                    &prf_metrics);
+                if (metrics != nullptr)
+                {
+                    metrics->prf_msg_ms = prf_metrics.total_ms;
+                }
 
                 std::array<unsigned char, 32> adrs{};
                 SHA256_CTX hash_ctx;
@@ -1079,6 +1106,7 @@ namespace
                 unsigned char digest[N];
                 unsigned char msg_digits[L];
                 uint32_t ctr = 0;
+                const auto prepare_start = std::chrono::steady_clock::now();
                 WOTS_C::wots_prepare_signature_inputs(
                     message.data(),
                     message.size(),
@@ -1092,7 +1120,13 @@ namespace
                     digest,
                     &ctr,
                     msg_digits);
+                if (metrics != nullptr)
+                {
+                    metrics->wots_prepare_inputs_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - prepare_start).count();
+                }
 
+                const auto start_share_start = std::chrono::steady_clock::now();
                 std::vector<unsigned char> lhs_start_shares(L * N);
                 std::vector<unsigned char> rhs_start_shares(L * N);
                 MPC::derive_stateless_wots_start_share_batch(
@@ -1109,6 +1143,12 @@ namespace
                     tree_addr,
                     leaf_idx,
                     rhs_start_shares.data());
+                if (metrics != nullptr)
+                {
+                    metrics->start_share_derivation_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - start_share_start).count();
+                }
+                MPC::LibOteStatefulLeafGmwMetrics leaf_metrics{};
                 auto selected_result =
                     MPC::libote_secure_stateless_tree_leaf_chain_cache_gmw(
                         lhs_start_shares.data(),
@@ -1117,8 +1157,17 @@ namespace
                         layer,
                         tree_addr,
                         leaf_idx,
-                        nullptr);
+                        &leaf_metrics);
+                if (metrics != nullptr)
+                {
+                    metrics->leaf_kernel_ms = leaf_metrics.total_ms;
+                    metrics->leaf_kernel_triple_generation_ms =
+                        sum_leaf_step_metric(leaf_metrics, &MPC::LibOteSha256GmwBatchMetrics::triple_generation_ms);
+                    metrics->leaf_kernel_circuit_eval_ms =
+                        sum_leaf_step_metric(leaf_metrics, &MPC::LibOteSha256GmwBatchMetrics::circuit_eval_ms);
+                }
 
+                const auto reveal_start = std::chrono::steady_clock::now();
                 auto chain_values = reveal_leaf_chain_values(
                     selected_result,
                     msg_digits);
@@ -1126,8 +1175,14 @@ namespace
                     r.data(),
                     ctr,
                     chain_values.data());
+                if (metrics != nullptr)
+                {
+                    metrics->reveal_chain_values_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - reveal_start).count();
+                }
                 std::array<unsigned char, H_PRIME * N> auth_bytes{};
                 unsigned char* auth = auth_bytes.data();
+                const auto auth_start = std::chrono::steady_clock::now();
                 if (public_tree_leaves.empty())
                 {
                     MPC::derive_stateless_xmss_auth_path_from_share_seeds(
@@ -1148,6 +1203,11 @@ namespace
                         H_PRIME,
                         leaf_idx);
                 }
+                if (metrics != nullptr)
+                {
+                    metrics->auth_path_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - auth_start).count();
+                }
 
                 std::array<unsigned char, XMSS_SIGN_LEN> sig{};
                 std::memcpy(sig.data(), wots_sig, WOTS_SIGN_LEN);
@@ -1157,6 +1217,11 @@ namespace
                     delete[] auth;
                 }
                 delete[] wots_sig;
+                if (metrics != nullptr)
+                {
+                    metrics->total_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now() - total_start).count();
+                }
                 return sig;
             }
 

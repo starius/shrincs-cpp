@@ -256,8 +256,28 @@ int main(int argc, char** argv)
             std::cout << "grind_commit_reveal_ms=" << result.metrics.grind_commit_reveal_ms << "\n";
             std::cout << "public_prf_derivation_ms=" << result.metrics.public_prf_derivation_ms << "\n";
             std::cout << "fors_grind_ms=" << result.metrics.fors_grind_ms << "\n";
+            std::cout << "transcript_bind_ms=" << result.metrics.transcript_bind_ms << "\n";
             std::cout << "fors_auth_build_ms=" << result.metrics.fors_auth_build_ms << "\n";
+            std::cout << "fors_kernel_us=" << result.metrics.fors_kernel_us << "\n";
+            std::cout << "fors_pk_from_sig_us=" << result.metrics.fors_pk_from_sig_us << "\n";
             std::cout << "xmss_ht_ms=" << result.metrics.xmss_ht_ms << "\n";
+            for (uint32_t layer = 0; layer < D; ++layer)
+            {
+                const auto& layer_metrics = result.metrics.xmss_layer_metrics[layer];
+                std::cout << "xmss_layer" << layer << "_total_ms=" << layer_metrics.total_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_prf_msg_ms=" << layer_metrics.prf_msg_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_wots_prepare_inputs_ms=" << layer_metrics.wots_prepare_inputs_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_start_share_derivation_ms=" << layer_metrics.start_share_derivation_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_leaf_kernel_ms=" << layer_metrics.leaf_kernel_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_leaf_triple_generation_ms=" << layer_metrics.leaf_kernel_triple_generation_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_leaf_circuit_eval_ms=" << layer_metrics.leaf_kernel_circuit_eval_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_reveal_chain_values_ms=" << layer_metrics.reveal_chain_values_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_auth_path_ms=" << layer_metrics.auth_path_ms << "\n";
+                std::cout << "xmss_layer" << layer << "_public_root_us=" << result.metrics.xmss_layer_public_root_us[layer] << "\n";
+            }
+            std::cout << "signature_assembly_ms=" << result.metrics.signature_assembly_ms << "\n";
+            std::cout << "self_verify_ms=" << result.metrics.self_verify_ms << "\n";
+            std::cout << "session_consume_ms=" << result.metrics.session_consume_ms << "\n";
             std::cout << "stateless_sign_total_ms=" << result.metrics.total_ms << "\n";
             std::cout << "signature=" << MPC::bytes_to_hex(result.signature.data(), result.signature.size()) << "\n";
             return 0;

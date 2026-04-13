@@ -10,6 +10,24 @@
 
 namespace MPC
 {
+    struct SecureForsSignMetrics
+    {
+        long long total_us = 0;
+    };
+
+    struct SecureStatelessXmssSignLayerMetrics
+    {
+        long long prf_msg_ms = 0;
+        long long wots_prepare_inputs_ms = 0;
+        long long start_share_derivation_ms = 0;
+        long long leaf_kernel_ms = 0;
+        long long leaf_kernel_triple_generation_ms = 0;
+        long long leaf_kernel_circuit_eval_ms = 0;
+        long long reveal_chain_values_ms = 0;
+        long long auth_path_ms = 0;
+        long long total_ms = 0;
+    };
+
     class SecureKernels
     {
         public:
@@ -35,7 +53,8 @@ namespace MPC
                 const unsigned char* pk_seed,
                 const std::array<unsigned char, R_LEN>& r,
                 const std::array<uint32_t, K>& indices,
-                const std::vector<unsigned char>& public_fors_auth_tree) = 0;
+                const std::vector<unsigned char>& public_fors_auth_tree,
+                SecureForsSignMetrics* metrics = nullptr) = 0;
             virtual std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs,
@@ -45,7 +64,8 @@ namespace MPC
                 uint32_t layer,
                 uint64_t tree_addr,
                 uint32_t leaf_idx,
-                const std::vector<unsigned char>& public_tree_leaves) = 0;
+                const std::vector<unsigned char>& public_tree_leaves,
+                SecureStatelessXmssSignLayerMetrics* metrics = nullptr) = 0;
     };
 
     class CleartextSimulatorKernels : public SecureKernels
@@ -71,7 +91,8 @@ namespace MPC
                 const unsigned char* pk_seed,
                 const std::array<unsigned char, R_LEN>& r,
                 const std::array<uint32_t, K>& indices,
-                const std::vector<unsigned char>& public_fors_auth_tree) override;
+                const std::vector<unsigned char>& public_fors_auth_tree,
+                SecureForsSignMetrics* metrics = nullptr) override;
             std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs,
@@ -81,7 +102,8 @@ namespace MPC
                 uint32_t layer,
                 uint64_t tree_addr,
                 uint32_t leaf_idx,
-                const std::vector<unsigned char>& public_tree_leaves) override;
+                const std::vector<unsigned char>& public_tree_leaves,
+                SecureStatelessXmssSignLayerMetrics* metrics = nullptr) override;
     };
 
     SecureKernels& default_secure_kernels();
