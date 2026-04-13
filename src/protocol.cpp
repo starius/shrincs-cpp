@@ -221,4 +221,90 @@ namespace MPC
             throw;
         }
     }
+
+    std::string stateless_signing_transcript_hash_hex(
+        const StatelessSigningTranscript& transcript)
+    {
+        EVP_MD_CTX* ctx = EVP_MD_CTX_new();
+        if (ctx == nullptr)
+        {
+            throw std::runtime_error("Unable to allocate SHA3-256 context");
+        }
+
+        if (EVP_DigestInit_ex(ctx, EVP_sha3_256(), nullptr) != 1)
+        {
+            EVP_MD_CTX_free(ctx);
+            throw std::runtime_error("Unable to initialize SHA3-256 context");
+        }
+
+        try
+        {
+            update_labeled_bytes(
+                ctx,
+                "sid",
+                reinterpret_cast<const unsigned char*>(transcript.sid.data()),
+                transcript.sid.size());
+            update_labeled_u32(ctx, "session_ordinal", transcript.session_ordinal);
+            update_labeled_bytes(
+                ctx,
+                "message",
+                transcript.message.data(),
+                transcript.message.size());
+            update_labeled_bytes(
+                ctx,
+                "share_commitment0",
+                transcript.share_commitment0.data(),
+                transcript.share_commitment0.size());
+            update_labeled_bytes(
+                ctx,
+                "share_commitment1",
+                transcript.share_commitment1.data(),
+                transcript.share_commitment1.size());
+            update_labeled_bytes(
+                ctx,
+                "share0",
+                transcript.share0.data(),
+                transcript.share0.size());
+            update_labeled_bytes(
+                ctx,
+                "share1",
+                transcript.share1.data(),
+                transcript.share1.size());
+            update_labeled_bytes(
+                ctx,
+                "public_prf",
+                transcript.public_prf.data(),
+                transcript.public_prf.size());
+            update_labeled_bytes(ctx, "r", transcript.r.data(), transcript.r.size());
+            update_labeled_bytes(
+                ctx,
+                "digest",
+                transcript.digest.data(),
+                transcript.digest.size());
+            update_labeled_u32(ctx, "ctr", transcript.ctr);
+            for (uint32_t i = 0; i < K; ++i)
+            {
+                update_labeled_u32(
+                    ctx,
+                    ("index" + std::to_string(i)).c_str(),
+                    transcript.indices[i]);
+            }
+
+            std::array<unsigned char, TRANSCRIPT_HASH_LEN> digest;
+            unsigned int out_len = 0;
+            if (EVP_DigestFinal_ex(ctx, digest.data(), &out_len) != 1 ||
+                out_len != TRANSCRIPT_HASH_LEN)
+            {
+                throw std::runtime_error("Unable to finalize SHA3-256 transcript");
+            }
+
+            EVP_MD_CTX_free(ctx);
+            return bytes_to_hex(digest.data(), digest.size());
+        }
+        catch (...)
+        {
+            EVP_MD_CTX_free(ctx);
+            throw;
+        }
+    }
 }

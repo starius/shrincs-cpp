@@ -22,6 +22,7 @@ namespace
         std::cerr << "  mpc_simulator_libote setup <directory> [stateful_only|full]\n";
         std::cerr << "  mpc_simulator_libote inspect <directory>\n";
         std::cerr << "  mpc_simulator_libote sign <directory> <sid> <message-hex>\n";
+        std::cerr << "  mpc_simulator_libote sign-stateless <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote verify <directory> <message-hex> <signature-hex>\n";
         std::cerr << "  mpc_simulator_libote wrong-share-burn <directory> <sid> <message-hex>\n";
     }
@@ -230,6 +231,35 @@ int main(int argc, char** argv)
             std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "valid=" << (is_valid ? "true" : "false") << "\n";
             return is_valid ? 0 : 2;
+        }
+
+        if (command == "sign-stateless")
+        {
+            if (argc != 5)
+            {
+                print_usage();
+                return 1;
+            }
+
+            const std::string sid = argv[3];
+            auto message = MPC::hex_to_bytes(argv[4]);
+            auto setup = MPC::load_local_simulator_setup(directory.string());
+            auto result = MPC::simulate_local_stateless_sign(setup, message, sid);
+
+            std::cout << "backend=SilentOtTriple_GMW\n";
+            std::cout << "sid=" << sid << "\n";
+            std::cout << "session_ordinal=" << result.session_ordinal << "\n";
+            std::cout << "ctr=" << result.ctr << "\n";
+            std::cout << "fors_grind_iterations=" << result.metrics.fors_grind_iterations << "\n";
+            std::cout << "transcript_hash=" << result.transcript_hash << "\n";
+            std::cout << "grind_commit_reveal_ms=" << result.metrics.grind_commit_reveal_ms << "\n";
+            std::cout << "public_prf_derivation_ms=" << result.metrics.public_prf_derivation_ms << "\n";
+            std::cout << "fors_grind_ms=" << result.metrics.fors_grind_ms << "\n";
+            std::cout << "fors_auth_build_ms=" << result.metrics.fors_auth_build_ms << "\n";
+            std::cout << "xmss_ht_ms=" << result.metrics.xmss_ht_ms << "\n";
+            std::cout << "stateless_sign_total_ms=" << result.metrics.total_ms << "\n";
+            std::cout << "signature=" << MPC::bytes_to_hex(result.signature.data(), result.signature.size()) << "\n";
+            return 0;
         }
 
         if (command == "wrong-share-burn")

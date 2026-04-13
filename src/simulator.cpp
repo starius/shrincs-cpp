@@ -1,6 +1,7 @@
 #include "mpc/simulator.h"
 
 #include <chrono>
+#include <memory>
 #include <stdexcept>
 
 #include "mpc/progress.h"
@@ -82,6 +83,31 @@ namespace MPC
             catch (...)
             {
             }
+        }
+
+        std::array<unsigned char, N> derive_stateless_public_prf(
+            const std::array<unsigned char, N>& share0,
+            const std::array<unsigned char, N>& share1)
+        {
+            constexpr char kLabel[] = "shrincs-fors-public-prf/v1";
+
+            std::array<unsigned char, N> mixed{};
+            std::array<unsigned char, N> out{};
+            for (size_t i = 0; i < N; ++i)
+            {
+                mixed[i] = share0[i] ^ share1[i];
+            }
+
+            SHA256_CTX ctx;
+            SHA256_Init(&ctx);
+            ctx = sha256_add_to_ctx(
+                ctx,
+                reinterpret_cast<const unsigned char*>(kLabel),
+                sizeof(kLabel) - 1);
+            ctx = sha256_add_to_ctx(ctx, mixed.data(), mixed.size());
+            sha256_finalize(ctx, out.data());
+            out[0] ^= 0x01;
+            return out;
         }
 
         bool same_optional_string(
@@ -189,9 +215,9 @@ namespace MPC
         {
             log_setup_stage_start("top_stateless_wots");
             stage_start = std::chrono::steady_clock::now();
-            top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(
-                setup.party0.secret_shares,
-                setup.party1.secret_shares);
+            top_stateless_leaves = derive_top_stateless_leaves(
+                combined.stateless_sk_seed.data(),
+                combined.pk_seed.data());
             setup.metrics.top_stateless_wots_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - stage_start).count();
@@ -288,11 +314,19 @@ namespace MPC
 
         StatefulSigningStore store0(setup.party0.state_log_path);
         StatefulSigningStore store1(setup.party1.state_log_path);
+        StatefulSigningStore stateless_store0(setup.party0.stateless_log_path);
+        StatefulSigningStore stateless_store1(setup.party1.stateless_log_path);
         store0.initialize_key(setup.key_id);
         store1.initialize_key(setup.key_id);
+        stateless_store0.initialize_key(setup.key_id);
+        stateless_store1.initialize_key(setup.key_id);
         ensure_matching_session_history(store0, store1);
+        ensure_matching_session_history(stateless_store0, stateless_store1);
 
-        if (store0.active_session().has_value() || store1.active_session().has_value())
+        if (store0.active_session().has_value() ||
+            store1.active_session().has_value() ||
+            stateless_store0.active_session().has_value() ||
+            stateless_store1.active_session().has_value())
         {
             throw std::runtime_error("Concurrent reserved signing sessions are not supported");
         }
@@ -408,5 +442,220 @@ namespace MPC
     LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid)
     {
         return simulate_local_stateful_sign(setup, message, sid, default_secure_kernels());
+    }
+
+    LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
+        const std::string& sid)
+    {
+        if (setup.mode != LocalSimulatorMode::FULL)
+        {
+            throw std::runtime_error(
+                "Stateless signing requires a setup created in full mode");
+        }
+
+        StatefulSigningStore stateful_store0(setup.party0.state_log_path);
+        StatefulSigningStore stateful_store1(setup.party1.state_log_path);
+        StatefulSigningStore store0(setup.party0.stateless_log_path);
+        StatefulSigningStore store1(setup.party1.stateless_log_path);
+        stateful_store0.initialize_key(setup.key_id);
+        stateful_store1.initialize_key(setup.key_id);
+        store0.initialize_key(setup.key_id);
+        store1.initialize_key(setup.key_id);
+        ensure_matching_session_history(stateful_store0, stateful_store1);
+        ensure_matching_session_history(store0, store1);
+
+        if (stateful_store0.active_session().has_value() ||
+            stateful_store1.active_session().has_value() ||
+            store0.active_session().has_value() ||
+            store1.active_session().has_value())
+        {
+            throw std::runtime_error("Concurrent reserved signing sessions are not supported");
+        }
+
+        LocalSimulatorStatelessSignResult result{};
+        result.session_ordinal = store0.next_q();
+
+        const std::string message_hash = hash_message_hex(message);
+        store0.reserve(sid, result.session_ordinal, message_hash);
+        store1.reserve(sid, result.session_ordinal, message_hash);
+
+        const auto total_start = std::chrono::steady_clock::now();
+
+        try
+        {
+            const auto commit_start = std::chrono::steady_clock::now();
+            std::array<unsigned char, N> share0{};
+            std::array<unsigned char, N> share1{};
+            SHRINCS::generate_random_bytes(share0.data(), share0.size());
+            SHRINCS::generate_random_bytes(share1.data(), share1.size());
+            const auto share_commitment0 =
+                sha3_256_digest(share0.data(), share0.size());
+            const auto share_commitment1 =
+                sha3_256_digest(share1.data(), share1.size());
+            result.metrics.grind_commit_reveal_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - commit_start).count();
+
+            const auto public_prf_start = std::chrono::steady_clock::now();
+            result.public_prf = derive_stateless_public_prf(share0, share1);
+            result.metrics.public_prf_derivation_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - public_prf_start).count();
+
+            const auto combined = combine_dealerless_secret_shares(
+                setup.party0.secret_shares,
+                setup.party1.secret_shares);
+
+            std::array<unsigned char, 32> adrs{};
+            SHA256_CTX hash_ctx;
+            SHA256_Init(&hash_ctx);
+            hash_ctx = sha256_add_to_ctx(
+                hash_ctx,
+                setup.public_artifacts.pk.seed.data(),
+                N);
+            hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+            hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+
+            const auto grind_start = std::chrono::steady_clock::now();
+            result.ctr = FORS_C::fors_grind(
+                message.data(),
+                message.size(),
+                result.public_prf.data(),
+                setup.public_artifacts.pk.seed.data(),
+                setup.public_artifacts.pk.root.data(),
+                adrs.data(),
+                result.indices.data(),
+                result.digest.data(),
+                result.r.data());
+            result.metrics.fors_grind_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - grind_start).count();
+            result.metrics.fors_grind_iterations = result.ctr + 1;
+
+            StatelessSigningTranscript transcript{};
+            transcript.sid = sid;
+            transcript.session_ordinal = result.session_ordinal;
+            transcript.message = message;
+            transcript.share_commitment0 = share_commitment0;
+            transcript.share_commitment1 = share_commitment1;
+            transcript.share0 = share0;
+            transcript.share1 = share1;
+            transcript.public_prf = result.public_prf;
+            transcript.r = result.r;
+            transcript.digest = result.digest;
+            transcript.ctr = result.ctr;
+            transcript.indices = result.indices;
+            result.transcript_hash =
+                stateless_signing_transcript_hash_hex(transcript);
+            store0.bind_transcript(sid, result.transcript_hash);
+            store1.bind_transcript(sid, result.transcript_hash);
+
+            const auto fors_auth_start = std::chrono::steady_clock::now();
+            auto fors_sig = FORS_C::fors_sign_from_parts(
+                combined.stateless_sk_seed.data(),
+                hash_ctx,
+                adrs.data(),
+                result.r.data(),
+                result.indices.data());
+            result.metrics.fors_auth_build_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - fors_auth_start).count();
+
+            std::array<uint32_t, D> tree_idx{};
+            std::array<uint32_t, D> leaf_idx{};
+            SHRINCS::parse_idx(
+                result.digest.data(),
+                tree_idx.data(),
+                leaf_idx.data());
+
+            setLayerAddress(adrs.data(), 0);
+            setTreeAddress(
+                adrs.data(),
+                0,
+                tree_idx[0] * static_cast<uint32_t>(1u << H_PRIME) + leaf_idx[0]);
+            auto msg = FORS_C::fors_pk_from_sig(
+                fors_sig,
+                result.indices.data(),
+                hash_ctx,
+                adrs.data());
+
+            const auto xmss_start = std::chrono::steady_clock::now();
+            auto ht_sig = std::make_unique<unsigned char[]>(XMSS_SIGN_LEN * D);
+            for (uint32_t layer = 0; layer < D; ++layer)
+            {
+                setLayerAddress(adrs.data(), layer);
+                setTreeAddress(adrs.data(), 0, tree_idx[layer]);
+                auto xmss_sig = XMSS::xmss_sign(
+                    msg,
+                    combined.stateless_sk_seed.data(),
+                    combined.sk_prf.data(),
+                    setup.public_artifacts.pk.seed.data(),
+                    setup.public_artifacts.pk.root.data(),
+                    hash_ctx,
+                    adrs.data(),
+                    H_PRIME,
+                    leaf_idx[layer]);
+                memcpy(
+                    ht_sig.get() + XMSS_SIGN_LEN * layer,
+                    xmss_sig,
+                    XMSS_SIGN_LEN);
+
+                delete[] msg;
+                if (layer < D - 1)
+                {
+                    msg = XMSS::xmss_root(
+                        combined.stateless_sk_seed.data(),
+                        hash_ctx,
+                        adrs.data(),
+                        H_PRIME);
+                }
+
+                delete[] xmss_sig;
+            }
+            result.metrics.xmss_ht_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - xmss_start).count();
+
+            result.signature.resize(SL_SIZE);
+            memcpy(
+                result.signature.data(),
+                setup.public_artifacts.sf.data(),
+                N);
+            memcpy(
+                result.signature.data() + N,
+                fors_sig,
+                FORS_SIGN_LEN);
+            memcpy(
+                result.signature.data() + N + FORS_SIGN_LEN,
+                ht_sig.get(),
+                XMSS_SIGN_LEN * D);
+
+            delete[] fors_sig;
+
+            if (!SHRINCS::shrincs_verify(
+                    message,
+                    result.signature.data(),
+                    result.signature.size(),
+                    setup.public_artifacts.pk))
+            {
+                throw std::runtime_error("Local simulator produced an invalid stateless signature");
+            }
+
+            store0.consume(sid);
+            store1.consume(sid);
+
+            result.metrics.total_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - total_start).count();
+            return result;
+        }
+        catch (...)
+        {
+            burn_if_reserved(store0, sid);
+            burn_if_reserved(store1, sid);
+            throw;
+        }
     }
 }

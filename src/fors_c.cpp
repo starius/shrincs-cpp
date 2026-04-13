@@ -82,6 +82,35 @@ namespace FORS_C {
         throw std::runtime_error("Unnable to find valid fors message digest");
     }
 
+    unsigned char* fors_sign_from_parts(
+        const unsigned char* sk_seed,
+        SHA256_CTX hash_ctx,
+        unsigned char* adrs,
+        const unsigned char* r,
+        const uint32_t* indices)
+    {
+        unsigned char* sig = new unsigned char[FORS_SIGN_LEN];
+        memcpy(sig, r, R_LEN);
+        uint32_t offset = R_LEN;
+
+        for (uint32_t i = 0; i < K - 1; i++)
+        {
+            auto sk_i = fors_sk_gen(sk_seed, hash_ctx, adrs, i, indices[i]);
+            auto auth_i = fors_auth_path(sk_seed, hash_ctx, adrs, i, indices[i]);
+
+            memcpy(sig + offset, sk_i, N);
+            offset += N;
+
+            memcpy(sig + offset, auth_i, A * N);
+            offset += A * N;
+
+            delete[] sk_i;
+            delete[] auth_i;
+        }
+
+        return sig;
+    }
+
     unsigned char* fors_sk_gen(const unsigned char* sk_seed, SHA256_CTX hash_ctx, unsigned char* adrs, uint32_t tree_idx, uint32_t leaf_idx)
     {
         setTypeAndClear(adrs, FORS_PRF);
@@ -151,30 +180,11 @@ namespace FORS_C {
 
     unsigned char* fors_sign(const unsigned char* message, uint32_t message_len, const unsigned char* sk_seed, const unsigned char* sk_prf, const unsigned char* pk_seed, const unsigned char* pk_root, SHA256_CTX hash_ctx, unsigned char* adrs, unsigned char* digest_out)
     {
-        unsigned char* sig = new unsigned char[FORS_SIGN_LEN];
-
         unsigned char* r = new unsigned char[R_LEN];
 
         uint32_t indices[K];
         fors_grind(message, message_len, sk_prf, pk_seed, pk_root, adrs, indices, digest_out, r);
-
-        memcpy(sig, r, R_LEN);
-        uint32_t offset = R_LEN;
-
-        for (uint32_t i = 0; i < K - 1; i++)
-        {
-            auto sk_i = fors_sk_gen(sk_seed, hash_ctx, adrs, i, indices[i]);
-            auto auth_i = fors_auth_path(sk_seed, hash_ctx, adrs, i, indices[i]);
-
-            memcpy(sig + offset, sk_i, N);
-            offset += N;
-
-            memcpy(sig + offset, auth_i, A * N);
-            offset += A * N;
-
-            delete[] sk_i;
-            delete[] auth_i;
-        }
+        auto sig = fors_sign_from_parts(sk_seed, hash_ctx, adrs, r, indices);
 
         delete[] r;
         

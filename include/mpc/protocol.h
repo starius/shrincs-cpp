@@ -44,6 +44,22 @@ namespace MPC
         std::array<unsigned char, L> msg_digits;
     };
 
+    struct StatelessSigningTranscript
+    {
+        std::string sid;
+        uint32_t session_ordinal;
+        std::vector<unsigned char> message;
+        std::array<unsigned char, TRANSCRIPT_HASH_LEN> share_commitment0;
+        std::array<unsigned char, TRANSCRIPT_HASH_LEN> share_commitment1;
+        std::array<unsigned char, N> share0;
+        std::array<unsigned char, N> share1;
+        std::array<unsigned char, N> public_prf;
+        std::array<unsigned char, R_LEN> r;
+        std::array<unsigned char, 32> digest;
+        uint32_t ctr;
+        std::array<uint32_t, K> indices;
+    };
+
     DealerlessSecretShares sample_dealerless_secret_shares();
     DealerlessSecretCommitment commit_dealerless_secret_shares(const DealerlessSecretShares& shares);
     void verify_dealerless_secret_commitment(
@@ -59,6 +75,8 @@ namespace MPC
     std::string public_key_id_hex(const unsigned char* pk_seed, const unsigned char* pk_root);
     std::string hash_message_hex(const std::vector<unsigned char>& message);
     std::string signing_transcript_hash_hex(const SigningTranscript& transcript);
+    std::string stateless_signing_transcript_hash_hex(
+        const StatelessSigningTranscript& transcript);
 }
 
 #endif

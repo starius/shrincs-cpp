@@ -60,6 +60,30 @@ namespace MPC
         std::string transcript_hash;
     };
 
+    struct LocalSimulatorStatelessSignMetrics
+    {
+        long long grind_commit_reveal_ms = 0;
+        long long public_prf_derivation_ms = 0;
+        long long fors_grind_ms = 0;
+        long long fors_auth_build_ms = 0;
+        long long xmss_ht_ms = 0;
+        long long total_ms = 0;
+        uint32_t fors_grind_iterations = 0;
+    };
+
+    struct LocalSimulatorStatelessSignResult
+    {
+        std::vector<unsigned char> signature;
+        uint32_t session_ordinal = 0;
+        std::array<unsigned char, N> public_prf{};
+        std::array<unsigned char, R_LEN> r{};
+        std::array<unsigned char, 32> digest{};
+        std::array<uint32_t, K> indices{};
+        uint32_t ctr = 0;
+        std::string transcript_hash;
+        LocalSimulatorStatelessSignMetrics metrics;
+    };
+
     LocalSimulatorSetup simulate_local_setup(
         const std::string& party0_log_path,
         const std::string& party1_log_path,
@@ -73,6 +97,10 @@ namespace MPC
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path);
     LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid, SecureKernels& kernels);
     LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid);
+    LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
+        const std::string& sid);
 }
 
 #endif
