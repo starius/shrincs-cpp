@@ -19,7 +19,7 @@ namespace
     void print_usage()
     {
         std::cerr << "Usage:\n";
-        std::cerr << "  mpc_simulator_libote setup <directory>\n";
+        std::cerr << "  mpc_simulator_libote setup <directory> [stateful_only|full]\n";
         std::cerr << "  mpc_simulator_libote inspect <directory>\n";
         std::cerr << "  mpc_simulator_libote sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote verify <directory> <message-hex> <signature-hex>\n";
@@ -41,8 +41,11 @@ namespace
         std::filesystem::remove(directory / "party0.bin");
         std::filesystem::remove(directory / "party1.bin");
         std::filesystem::remove(directory / "public.bin");
+        std::filesystem::remove(directory / "mode.txt");
         std::filesystem::remove(directory / "party0.log");
         std::filesystem::remove(directory / "party1.log");
+        std::filesystem::remove(directory / "party0.stateless.log");
+        std::filesystem::remove(directory / "party1.stateless.log");
     }
 
     std::array<unsigned char, R_LEN> prf_msg_reference(
@@ -139,28 +142,34 @@ int main(int argc, char** argv)
 
         if (command == "setup")
         {
-            if (argc != 3)
+            if (argc != 3 && argc != 4)
             {
                 print_usage();
                 return 1;
             }
 
             auto kernels = require_libote_backend();
+            const auto mode = argc == 4
+                ? MPC::parse_local_simulator_mode(argv[3])
+                : MPC::LocalSimulatorMode::STATEFUL_ONLY;
             std::filesystem::create_directories(directory);
             clear_existing_setup_files(directory);
 
             auto setup = MPC::simulate_local_setup(
                 (directory / "party0.log").string(),
                 (directory / "party1.log").string(),
+                mode,
                 *kernels);
             MPC::save_local_simulator_setup(directory.string(), setup);
 
             std::cout << "backend=SilentOtTriple_GMW\n";
             std::cout << "directory=" << directory.string() << "\n";
+            std::cout << "mode=" << MPC::local_simulator_mode_name(setup.mode) << "\n";
             std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "sample_secret_shares_ms=" << setup.metrics.sample_secret_shares_ms << "\n";
             std::cout << "commitment_check_ms=" << setup.metrics.commitment_check_ms << "\n";
             std::cout << "stateful_wots_ms=" << setup.metrics.stateful_wots_ms << "\n";
+            std::cout << "top_stateless_wots_ms=" << setup.metrics.top_stateless_wots_ms << "\n";
             std::cout << "public_sl_ms=" << setup.metrics.public_sl_ms << "\n";
             std::cout << "public_assembly_ms=" << setup.metrics.public_assembly_ms << "\n";
             std::cout << "setup_total_ms=" << setup.metrics.total_ms << "\n";

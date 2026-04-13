@@ -944,13 +944,13 @@ namespace
                     std::vector<unsigned char> lhs_start_shares(L * N);
                     std::vector<unsigned char> rhs_start_shares(L * N);
                     MPC::derive_wots_start_share_batch(
-                        lhs.wots_start_share_seed.data(),
+                        lhs.stateless_seed_share.data(),
                         combined.pk_seed.data(),
                         idx,
                         false,
                         lhs_start_shares.data());
                     MPC::derive_wots_start_share_batch(
-                        rhs.wots_start_share_seed.data(),
+                        rhs.stateless_seed_share.data(),
                         combined.pk_seed.data(),
                         idx,
                         false,

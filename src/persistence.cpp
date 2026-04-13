@@ -17,7 +17,7 @@ namespace MPC
         inline constexpr size_t STATEFUL_LEAVES_SIZE = static_cast<size_t>(HSF + 1) * N;
         inline constexpr size_t STATEFUL_AUTH_CACHE_SIZE = static_cast<size_t>(HSF + 1) * HSF * N;
         inline constexpr size_t TOP_STATELESS_LEAVES_SIZE = static_cast<size_t>(1u << H_PRIME) * N;
-        inline constexpr size_t PARTY_FILE_SIZE = 3 * N + CHAIN_CACHE_SHARE_SIZE;
+        inline constexpr size_t PARTY_FILE_SIZE = 4 * N + CHAIN_CACHE_SHARE_SIZE;
         inline constexpr size_t PUBLIC_FILE_SIZE =
             2 * N +   // pk.seed, pk.root
             2 * N +   // sf, sl
@@ -78,6 +78,44 @@ namespace MPC
                 throw std::runtime_error("Unable to create file: " + path.string());
             }
         }
+
+        void write_text_file(const std::filesystem::path& path, const std::string& contents)
+        {
+            if (std::filesystem::exists(path))
+            {
+                throw std::runtime_error("Refusing to overwrite existing file: " + path.string());
+            }
+
+            std::ofstream out(path);
+            if (!out.is_open())
+            {
+                throw std::runtime_error("Unable to open file for writing: " + path.string());
+            }
+
+            out << contents;
+            out.flush();
+            if (!out.good())
+            {
+                throw std::runtime_error("Unable to write file: " + path.string());
+            }
+        }
+
+        std::string read_text_file(const std::filesystem::path& path)
+        {
+            std::ifstream in(path);
+            if (!in.is_open())
+            {
+                throw std::runtime_error("Unable to open file for reading: " + path.string());
+            }
+
+            std::ostringstream contents;
+            contents << in.rdbuf();
+            if (!in.good() && !in.eof())
+            {
+                throw std::runtime_error("Unable to read file: " + path.string());
+            }
+            return contents.str();
+        }
     }
 
     void save_local_simulator_setup(const std::string& directory, const LocalSimulatorSetup& setup)
@@ -108,6 +146,11 @@ namespace MPC
             setup.party0.secret_shares.wots_start_share_seed.data(),
             N);
         offset += N;
+        memcpy(
+            party0.data() + offset,
+            setup.party0.secret_shares.stateless_seed_share.data(),
+            N);
+        offset += N;
         memcpy(party0.data() + offset, setup.party0.secret_shares.prf_share.data(), N);
         offset += N;
         memcpy(
@@ -121,6 +164,11 @@ namespace MPC
         memcpy(
             party1.data() + offset,
             setup.party1.secret_shares.wots_start_share_seed.data(),
+            N);
+        offset += N;
+        memcpy(
+            party1.data() + offset,
+            setup.party1.secret_shares.stateless_seed_share.data(),
             N);
         offset += N;
         memcpy(party1.data() + offset, setup.party1.secret_shares.prf_share.data(), N);
@@ -152,13 +200,20 @@ namespace MPC
         write_exact_file(dir / "party0.bin", party0.data(), party0.size());
         write_exact_file(dir / "party1.bin", party1.data(), party1.size());
         write_exact_file(dir / "public.bin", public_data.data(), public_data.size());
+        write_text_file(dir / "mode.txt", local_simulator_mode_name(setup.mode) + "\n");
         touch_empty_file(dir / "party0.log");
         touch_empty_file(dir / "party1.log");
+        touch_empty_file(dir / "party0.stateless.log");
+        touch_empty_file(dir / "party1.stateless.log");
 
         StatefulSigningStore store0((dir / "party0.log").string());
         StatefulSigningStore store1((dir / "party1.log").string());
+        StatefulSigningStore stateless_store0((dir / "party0.stateless.log").string());
+        StatefulSigningStore stateless_store1((dir / "party1.stateless.log").string());
         store0.initialize_key(setup.key_id);
         store1.initialize_key(setup.key_id);
+        stateless_store0.initialize_key(setup.key_id);
+        stateless_store1.initialize_key(setup.key_id);
     }
 
     LocalSimulatorSetup load_local_simulator_setup(const std::string& directory)
@@ -167,14 +222,23 @@ namespace MPC
         auto party0 = read_exact_file(dir / "party0.bin", PARTY_FILE_SIZE);
         auto party1 = read_exact_file(dir / "party1.bin", PARTY_FILE_SIZE);
         auto public_data = read_exact_file(dir / "public.bin", PUBLIC_FILE_SIZE);
+        auto mode = parse_local_simulator_mode(read_text_file(dir / "mode.txt"));
 
         LocalSimulatorSetup setup;
+        setup.mode = mode;
         setup.party0.state_log_path = (dir / "party0.log").string();
+        setup.party0.stateless_log_path = (dir / "party0.stateless.log").string();
         setup.party1.state_log_path = (dir / "party1.log").string();
+        setup.party1.stateless_log_path = (dir / "party1.stateless.log").string();
 
         size_t offset = 0;
         memcpy(
             setup.party0.secret_shares.wots_start_share_seed.data(),
+            party0.data() + offset,
+            N);
+        offset += N;
+        memcpy(
+            setup.party0.secret_shares.stateless_seed_share.data(),
             party0.data() + offset,
             N);
         offset += N;
@@ -190,6 +254,11 @@ namespace MPC
         offset = 0;
         memcpy(
             setup.party1.secret_shares.wots_start_share_seed.data(),
+            party1.data() + offset,
+            N);
+        offset += N;
+        memcpy(
+            setup.party1.secret_shares.stateless_seed_share.data(),
             party1.data() + offset,
             N);
         offset += N;
@@ -222,8 +291,12 @@ namespace MPC
 
         StatefulSigningStore store0(setup.party0.state_log_path);
         StatefulSigningStore store1(setup.party1.state_log_path);
+        StatefulSigningStore stateless_store0(setup.party0.stateless_log_path);
+        StatefulSigningStore stateless_store1(setup.party1.stateless_log_path);
         store0.initialize_key(setup.key_id);
         store1.initialize_key(setup.key_id);
+        stateless_store0.initialize_key(setup.key_id);
+        stateless_store1.initialize_key(setup.key_id);
 
         return setup;
     }
@@ -233,9 +306,12 @@ namespace MPC
         auto setup = load_local_simulator_setup(directory);
         StatefulSigningStore store0(setup.party0.state_log_path);
         StatefulSigningStore store1(setup.party1.state_log_path);
+        StatefulSigningStore stateless_store0(setup.party0.stateless_log_path);
+        StatefulSigningStore stateless_store1(setup.party1.stateless_log_path);
 
         std::ostringstream out;
         out << "directory=" << directory << "\n";
+        out << "mode=" << local_simulator_mode_name(setup.mode) << "\n";
         out << "key_id=" << setup.key_id << "\n";
         out << "pk_seed=" << bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
         out << "pk_root=" << bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";
@@ -243,6 +319,8 @@ namespace MPC
         out << "next_q_party1=" << store1.next_q() << "\n";
         out << "sessions_party0=" << store0.sessions().size() << "\n";
         out << "sessions_party1=" << store1.sessions().size() << "\n";
+        out << "stateless_sessions_party0=" << stateless_store0.sessions().size() << "\n";
+        out << "stateless_sessions_party1=" << stateless_store1.sessions().size() << "\n";
         if (store0.active_session().has_value())
         {
             out << "active_sid_party0=" << store0.active_session()->sid << "\n";
@@ -250,6 +328,14 @@ namespace MPC
         if (store1.active_session().has_value())
         {
             out << "active_sid_party1=" << store1.active_session()->sid << "\n";
+        }
+        if (stateless_store0.active_session().has_value())
+        {
+            out << "active_stateless_sid_party0=" << stateless_store0.active_session()->sid << "\n";
+        }
+        if (stateless_store1.active_session().has_value())
+        {
+            out << "active_stateless_sid_party1=" << stateless_store1.active_session()->sid << "\n";
         }
 
         return out.str();

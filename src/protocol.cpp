@@ -77,6 +77,9 @@ namespace MPC
         SHRINCS::generate_random_bytes(
             shares.wots_start_share_seed.data(),
             shares.wots_start_share_seed.size());
+        SHRINCS::generate_random_bytes(
+            shares.stateless_seed_share.data(),
+            shares.stateless_seed_share.size());
         SHRINCS::generate_random_bytes(shares.prf_share.data(), shares.prf_share.size());
         SHRINCS::generate_random_bytes(shares.pk_seed_share.data(), shares.pk_seed_share.size());
 
@@ -86,10 +89,11 @@ namespace MPC
     DealerlessSecretCommitment commit_dealerless_secret_shares(const DealerlessSecretShares& shares)
     {
         DealerlessSecretCommitment commitment;
-        std::array<unsigned char, 3 * N> serialized;
+        std::array<unsigned char, 4 * N> serialized;
         memcpy(serialized.data(), shares.wots_start_share_seed.data(), N);
-        memcpy(serialized.data() + N, shares.prf_share.data(), N);
-        memcpy(serialized.data() + 2 * N, shares.pk_seed_share.data(), N);
+        memcpy(serialized.data() + N, shares.stateless_seed_share.data(), N);
+        memcpy(serialized.data() + 2 * N, shares.prf_share.data(), N);
+        memcpy(serialized.data() + 3 * N, shares.pk_seed_share.data(), N);
         sha3_256(serialized.data(), serialized.size(), commitment.digest.data());
 
         return commitment;
@@ -111,6 +115,11 @@ namespace MPC
         const DealerlessSecretShares& rhs)
     {
         CombinedSecrets combined;
+        xor_buffers(
+            lhs.stateless_seed_share.data(),
+            rhs.stateless_seed_share.data(),
+            N,
+            combined.stateless_sk_seed.data());
         xor_buffers(lhs.prf_share.data(), rhs.prf_share.data(), N, combined.sk_prf.data());
         xor_buffers(lhs.pk_seed_share.data(), rhs.pk_seed_share.data(), N, combined.pk_seed.data());
 

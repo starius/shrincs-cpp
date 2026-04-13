@@ -16,6 +16,7 @@ namespace MPC
     struct DealerlessSecretShares
     {
         std::array<unsigned char, N> wots_start_share_seed;
+        std::array<unsigned char, N> stateless_seed_share;
         std::array<unsigned char, N> prf_share;
         std::array<unsigned char, N> pk_seed_share;
     };
@@ -27,6 +28,7 @@ namespace MPC
 
     struct CombinedSecrets
     {
+        std::array<unsigned char, N> stateless_sk_seed;
         std::array<unsigned char, N> sk_prf;
         std::array<unsigned char, N> pk_seed;
     };

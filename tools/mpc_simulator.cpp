@@ -10,7 +10,7 @@ namespace
     void print_usage()
     {
         std::cerr << "Usage:\n";
-        std::cerr << "  mpc_simulator setup <directory>\n";
+        std::cerr << "  mpc_simulator setup <directory> [stateful_only|full]\n";
         std::cerr << "  mpc_simulator inspect <directory>\n";
         std::cerr << "  mpc_simulator sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator verify <directory> <message-hex> <signature-hex>\n";
@@ -32,18 +32,23 @@ int main(int argc, char** argv)
 
         if (command == "setup")
         {
-            if (argc != 3)
+            if (argc != 3 && argc != 4)
             {
                 print_usage();
                 return 1;
             }
 
+            const auto mode = argc == 4
+                ? MPC::parse_local_simulator_mode(argv[3])
+                : MPC::LocalSimulatorMode::STATEFUL_ONLY;
             auto setup = MPC::simulate_local_setup(
                 (std::filesystem::path(directory) / "party0.log").string(),
-                (std::filesystem::path(directory) / "party1.log").string());
+                (std::filesystem::path(directory) / "party1.log").string(),
+                mode);
             MPC::save_local_simulator_setup(directory, setup);
 
             std::cout << "directory=" << directory << "\n";
+            std::cout << "mode=" << MPC::local_simulator_mode_name(setup.mode) << "\n";
             std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "pk_seed=" << MPC::bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
             std::cout << "pk_root=" << MPC::bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";

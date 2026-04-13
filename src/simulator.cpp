@@ -8,6 +8,43 @@
 
 namespace MPC
 {
+    std::string local_simulator_mode_name(LocalSimulatorMode mode)
+    {
+        switch (mode)
+        {
+            case LocalSimulatorMode::STATEFUL_ONLY:
+                return "stateful_only";
+            case LocalSimulatorMode::FULL:
+                return "full";
+        }
+
+        throw std::runtime_error("Unknown local simulator mode");
+    }
+
+    LocalSimulatorMode parse_local_simulator_mode(const std::string& value)
+    {
+        std::string trimmed = value;
+        while (!trimmed.empty() &&
+               (trimmed.back() == '\n' ||
+                trimmed.back() == '\r' ||
+                trimmed.back() == ' ' ||
+                trimmed.back() == '\t'))
+        {
+            trimmed.pop_back();
+        }
+
+        if (trimmed == "stateful_only")
+        {
+            return LocalSimulatorMode::STATEFUL_ONLY;
+        }
+        if (trimmed == "full")
+        {
+            return LocalSimulatorMode::FULL;
+        }
+
+        throw std::runtime_error("Unknown local simulator mode: " + value);
+    }
+
     namespace
     {
         void xor_vectors(const std::vector<unsigned char>& lhs, const std::vector<unsigned char>& rhs, unsigned char* out)
@@ -85,7 +122,11 @@ namespace MPC
         }
     }
 
-    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels)
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode,
+        SecureKernels& kernels)
     {
         const auto total_start = std::chrono::steady_clock::now();
         log_setup_stage_start("setup");
@@ -93,8 +134,13 @@ namespace MPC
         ensure_empty_store(party1_log_path);
 
         LocalSimulatorSetup setup;
+        setup.mode = mode;
         setup.party0.state_log_path = party0_log_path;
         setup.party1.state_log_path = party1_log_path;
+        setup.party0.stateless_log_path = party0_log_path + ".stateless";
+        setup.party1.stateless_log_path = party1_log_path + ".stateless";
+        ensure_empty_store(setup.party0.stateless_log_path);
+        ensure_empty_store(setup.party1.stateless_log_path);
 
         log_setup_stage_start("sample_secret_shares");
         auto stage_start = std::chrono::steady_clock::now();
@@ -137,25 +183,54 @@ namespace MPC
                 std::chrono::steady_clock::now() - stage_start).count();
         log_setup_stage_finish("stateful_wots", setup.metrics.stateful_wots_ms);
 
-        log_setup_stage_start("derive_public_sl");
-        stage_start = std::chrono::steady_clock::now();
-        const auto sl = derive_stateful_only_sl_from_share_seeds(
-            setup.party0.secret_shares.wots_start_share_seed.data(),
-            setup.party1.secret_shares.wots_start_share_seed.data(),
-            combined.pk_seed.data());
-        setup.metrics.public_sl_ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                std::chrono::steady_clock::now() - stage_start).count();
-        log_setup_stage_finish(
-            "derive_public_sl",
-            setup.metrics.public_sl_ms);
+        std::vector<unsigned char> top_stateless_leaves;
+        std::array<unsigned char, N> sl{};
+        if (mode == LocalSimulatorMode::FULL)
+        {
+            log_setup_stage_start("top_stateless_wots");
+            stage_start = std::chrono::steady_clock::now();
+            top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(
+                setup.party0.secret_shares,
+                setup.party1.secret_shares);
+            setup.metrics.top_stateless_wots_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count();
+            log_setup_stage_finish(
+                "top_stateless_wots",
+                setup.metrics.top_stateless_wots_ms);
+        }
+        else
+        {
+            log_setup_stage_start("derive_public_sl");
+            stage_start = std::chrono::steady_clock::now();
+            sl = derive_stateful_only_sl_from_share_seeds(
+                setup.party0.secret_shares.wots_start_share_seed.data(),
+                setup.party1.secret_shares.wots_start_share_seed.data(),
+                combined.pk_seed.data());
+            setup.metrics.public_sl_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - stage_start).count();
+            log_setup_stage_finish(
+                "derive_public_sl",
+                setup.metrics.public_sl_ms);
+        }
 
         log_setup_stage_start("public_assembly");
         stage_start = std::chrono::steady_clock::now();
-        setup.public_artifacts = assemble_stateful_setup_artifacts(
-            public_material,
-            sl.data(),
-            combined.pk_seed.data());
+        if (mode == LocalSimulatorMode::FULL)
+        {
+            setup.public_artifacts = assemble_stateful_setup_artifacts(
+                public_material,
+                top_stateless_leaves,
+                combined.pk_seed.data());
+        }
+        else
+        {
+            setup.public_artifacts = assemble_stateful_setup_artifacts(
+                public_material,
+                sl.data(),
+                combined.pk_seed.data());
+        }
         setup.metrics.public_assembly_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stage_start).count();
@@ -171,9 +246,37 @@ namespace MPC
         return setup;
     }
 
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode)
+    {
+        return simulate_local_setup(
+            party0_log_path,
+            party1_log_path,
+            mode,
+            default_secure_kernels());
+    }
+
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path)
     {
-        return simulate_local_setup(party0_log_path, party1_log_path, default_secure_kernels());
+        return simulate_local_setup(
+            party0_log_path,
+            party1_log_path,
+            LocalSimulatorMode::STATEFUL_ONLY,
+            default_secure_kernels());
+    }
+
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        SecureKernels& kernels)
+    {
+        return simulate_local_setup(
+            party0_log_path,
+            party1_log_path,
+            LocalSimulatorMode::STATEFUL_ONLY,
+            kernels);
     }
 
     LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid, SecureKernels& kernels)

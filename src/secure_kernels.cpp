@@ -41,8 +41,8 @@ namespace MPC
     {
         const auto combined = combine_dealerless_secret_shares(lhs, rhs);
         return derive_top_stateless_leaves_from_share_seeds(
-            lhs.wots_start_share_seed.data(),
-            rhs.wots_start_share_seed.data(),
+            lhs.stateless_seed_share.data(),
+            rhs.stateless_seed_share.data(),
             combined.pk_seed.data());
     }
 
