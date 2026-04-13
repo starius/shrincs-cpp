@@ -53,7 +53,7 @@ Decision:
 Reason:
 
 - local machine is slow and shared with other work;
-- server is disposable and can be provisioned freely.
+- the heavy-run environment is disposable and can be provisioned freely.
 
 Follow-up:
 
@@ -207,7 +207,8 @@ Reason:
 
 - it is the narrowest upstream-supported path that satisfies the current
   malicious-security and PQ-OT requirements;
-- it builds cleanly on `this server` without dragging in `boost` or `libsodium`;
+- it builds cleanly in the current `nix develop` environment without dragging
+  in `boost` or `libsodium`;
 - it is a better first integration target than starting with a custom
   `liboqs` fork before we have even proven the OT stack from this repo.
 
@@ -445,12 +446,12 @@ Decision:
 
 Reason:
 
-- the initial `this server` run produced stable-looking `prf_msg` and setup
+- the initial early run produced stable-looking `prf_msg` and setup
   numbers, but stateful sign latency varied sharply across two consecutive runs;
 - that is enough to catch obvious regressions and confirm order of magnitude,
   but not enough to claim the one-minute target is comfortably met with margin;
 - benchmark methodology needs to distinguish build cost, warmup effects, and
-  server-load noise before the numbers are relied upon heavily.
+  host-load noise before the numbers are relied upon heavily.
 
 Follow-up:
 
@@ -673,7 +674,7 @@ Reason:
 Follow-up:
 
 - keep forwarding this knob through the local simulator/benchmark scripts so
-  widened runs stay reproducible on `this server`;
+  widened runs stay reproducible across checkout environments;
 - if a wider range becomes the normal path later, promote the knob into a more
   visible CLI/config surface instead of leaving it as an env-only switch.
 
@@ -747,7 +748,7 @@ Decision:
 
 Reason:
 
-- `q<=4` still works end-to-end on `this server`;
+- `q<=4` still works end-to-end on the current measurement host;
 - but warm setup is about `60760 ms` there, with derived offline leaf traffic
   about `230397056` bytes, which puts it effectively on the current one-minute
   boundary.
@@ -771,7 +772,8 @@ Decision:
 Reason:
 
 - on 2026-04-11, `./tools/bootstrap-libote-silent.sh` completed on
-  `this server` without building `coproto/tests`, `coproto/frontend`,
+  the current measurement host without building `coproto/tests`,
+  `coproto/frontend`,
   `tests_cryptoTools`, `frontend_cryptoTools`, or `libOTe_Tests`;
 - `./tools/mpc-simulator-libote-smoke.sh` still passed against that
   trimmed install;
@@ -784,7 +786,7 @@ Follow-up:
   smallest safe subset of these guards or vendor a smaller dependency snapshot
   so the bootstrap script no longer relies on runtime patching;
 - trim the remaining upstream install noise, especially the `include/**/CMakeFiles`
-  artifacts currently copied into `/root/shrincs-cpp/.deps/libote-silent`.
+  artifacts currently copied into `.deps/libote-silent`.
 
 ### 37. Promote the optional libOTe stateful setup path from widened hybrid to full range
 
@@ -805,9 +807,11 @@ Reason:
 
 Follow-up:
 
-- replace the remaining temporary combined-seed stateless path with the chosen
-  WOTS-start XOR semantics for `full` mode, so `PK.sl` setup and stateless
-  signing use the same internal boundary as the stateful path;
+- completed on 2026-04-12:
+  - `full` mode now uses the chosen share-start/share-seed semantics for
+    top-stateless setup, FORS signing, and XMSS signing;
+  - the active path no longer depends on `combined.stateless_sk_seed` as the
+    semantic source of truth;
 - keep long setup runs durable, because full-range runs are now on the
   order of tens of minutes even before `PK.sl` moves into MPC.
 
@@ -857,37 +861,55 @@ Follow-up:
 
 - the full setup path now exists, but it badly misses the old one-minute target,
   so decide whether the next branch should target performance before CI;
-- the next correctness branch should not try to recover exact old
-  `combined.stateless_sk_seed` semantics internally; the chosen direction is to
-  make `full` verifier-compatible under the same WOTS-start XOR model already
-  used by the stateful path;
+- completed on 2026-04-12:
+  - the stateless-side conversion now follows the same verifier-compatible
+    WOTS-start XOR model as the stateful path;
+  - the focused ASan simulator suite passes under that new path;
 - keep the reduced-range knobs for stateful and top-stateless leaves because
   they are now the practical way to validate faults and quick smokes;
 - harden the long libOTe runner path so multi-minute / hour-scale runs do
-  not depend on manual SSH keepalive options.
+  not depend on manual session keepalive workarounds.
+
+### 40. Finish the stateless-side share-start/XOR path for `full` mode
+
+Decision:
+
+- move the active `full` path fully onto the same share-start/share-seed
+  boundary already used by the stateful path, while keeping verifier
+  compatibility as the correctness target.
+
+Reason:
+
+- on 2026-04-12, the branch passed the focused simulator correctness slice:
+  - `MPCSetupTest.*`
+  - `MPCSimulatorTest.SetupAndStatefulSignProduceStandardSignatures`
+  - `MPCSimulatorTest.FullSetupAndStatelessSignProduceStandardSignatures`
+  - `MPCPersistenceTest.SaveLoadSimulatorSetupRoundTrip`;
+- on 2026-04-12, a reduced libOTe `full` run at
+  `stateful_q_range=1`, `top_xmss_leaf_range=1`,
+  `SHRINCS_LIBOTE_SETUP_THREADS=16` produced:
+  - `setup_total_ms=17627`
+  - `stateless_sign_total_ms=10901`
+  - `fors_auth_build_ms=9989`
+  - and `verify` returned `valid=true`;
+- on the same date, the full-range `stateful_only` 16-thread baseline produced:
+  - `setup_total_ms=150091`
+  - first stateful sign wall-clock about `91 ms`
+  - and `verify` returned `valid=true`.
+
+Follow-up:
+
+- measure a broader `full` libOTe run if practical, because the current reduced
+  numbers prove correctness but not the eventual full-range cost;
+- add a dedicated `full`-mode stateless benchmark runner, because
+  `tools/mpc-libote-bench.sh` still measures the stateful sign path only;
+- treat `fors_auth_build_ms` as the first stateless optimization target if the
+  wider numbers are not yet acceptable;
+- only after that timing story is clear, decide how much CI /
+  developer-UX work is worth doing next.
 
 ## Next Implementation Steps
 
-1. Keep the long libOTe setup path durable enough to survive the now
-   multi-minute setup runs while the protocol work continues.
-2. Decide whether to spend the next branch on setup/sign performance before CI,
-   because the first full real setup run is about `1h 26m 49s` on
-   `this server`.
-3. Only after that choice is explicit, decide how much CI /
-   developer-UX work is worth doing before the next protocol branch.
-
-## Local Server Notes
-
-- Repo path: `/root/shrincs-cpp`
-- This directory is the active git checkout
-- Expected packages:
-  - `build-essential`
-  - `cmake`
-  - `ninja-build`
-  - `pkg-config`
-  - `libssl-dev`
-  - `libgtest-dev`
-  - `git`
-  - pinned `liboqs` build under `/root/shrincs-cpp/.deps`
-  - pinned `libOTe`/`cryptoTools`/`coproto`/`macoro` install under
-    `/root/shrincs-cpp/.deps/libote-silent`
+1. Measure a broader `full` libOTe run if practical.
+2. Add a dedicated stateless benchmark path for `full`.
+3. Decide whether performance or CI comes next based on those numbers.
