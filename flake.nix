@@ -10,14 +10,23 @@
     flake-utils.lib.eachDefaultSystem (system:
       let
         pkgs = import nixpkgs { inherit system; };
+        lib = pkgs.lib;
+        opensslDev = lib.getDev pkgs.openssl;
+        opensslLib = lib.getLib pkgs.openssl;
+        shellStdenv =
+          if pkgs ? gcc14Stdenv then pkgs.gcc14Stdenv else pkgs.stdenv;
       in {
-        devShells.default = pkgs.mkShell {
+        devShells.default = (pkgs.mkShell.override { stdenv = shellStdenv; }) {
           packages =
             (with pkgs; [
               bash
               cmake
-              gcc
+              coreutils
+              findutils
+              gawk
+              git
               gnumake
+              gnused
               gtest
               ninja
               openssl
@@ -28,6 +37,16 @@
             ++ pkgs.lib.optionals (pkgs ? boost) [ pkgs.boost ]
             ++ pkgs.lib.optionals (pkgs ? libsodium) [ pkgs.libsodium ]
             ++ pkgs.lib.optionals (pkgs ? liboqs) [ pkgs.liboqs ];
+          shellHook = ''
+            export CC=cc
+            export CXX=c++
+            export AR=ar
+            export NM=nm
+            export RANLIB=ranlib
+            export OPENSSL_ROOT_DIR='${opensslDev}'
+            export OPENSSL_INCLUDE_DIR='${opensslDev}/include'
+            export OPENSSL_CRYPTO_LIBRARY='${opensslLib}/lib/libcrypto.so'
+          '';
         };
       });
 }

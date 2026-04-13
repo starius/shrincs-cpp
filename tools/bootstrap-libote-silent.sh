@@ -3,13 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARALLEL="${MPC_BUILD_PARALLEL:-2}"
+# shellcheck source=tools/libote-local-common.sh
+source "${ROOT_DIR}/tools/libote-local-common.sh"
 
-if [[ -z "${CC:-}" && -x /usr/bin/cc ]]; then
-  export CC=/usr/bin/cc
-fi
-if [[ -z "${CXX:-}" && -x /usr/bin/c++ ]]; then
-  export CXX=/usr/bin/c++
-fi
+require_nix_develop
 
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" ]]; then
   echo "Missing local libOTe source. Run tools/fetch-mpc-sources.sh first." >&2

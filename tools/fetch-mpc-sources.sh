@@ -3,6 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 SOURCES_DIR="${ROOT_DIR}/.sources"
+# shellcheck source=tools/libote-local-common.sh
+source "${ROOT_DIR}/tools/libote-local-common.sh"
+
+require_nix_develop
 
 LIBOTE_REPO="https://github.com/osu-crypto/libOTe.git"
 LIBOTE_COMMIT="d0e499206d1d4d16c6b4ca6c0e712490e0632f80"

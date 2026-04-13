@@ -3,6 +3,10 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 PARALLEL="${MPC_BUILD_PARALLEL:-2}"
+# shellcheck source=tools/libote-local-common.sh
+source "${ROOT_DIR}/tools/libote-local-common.sh"
+
+require_nix_develop
 
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" || ! -d "${ROOT_DIR}/.sources/liboqs/.git" ]]; then
   echo "Missing local sources. Run tools/fetch-mpc-sources.sh first." >&2
@@ -47,3 +51,11 @@ python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote" \
   -DFETCH_SODIUM=OFF \
   -DFETCH_RELIC=OFF \
   -DFETCH_BOOST=OFF
+
+if [[ -d "${ROOT_DIR}/.deps/libote/lib64/cmake" ]]; then
+  mkdir -p "${ROOT_DIR}/.deps/libote/lib/cmake"
+  ln -sfn ../../lib64/cmake/coproto "${ROOT_DIR}/.deps/libote/lib/cmake/coproto"
+  ln -sfn ../../lib64/cmake/cryptoTools "${ROOT_DIR}/.deps/libote/lib/cmake/cryptoTools"
+  ln -sfn ../../lib64/cmake/libOTe "${ROOT_DIR}/.deps/libote/lib/cmake/libOTe"
+  ln -sfn ../../lib64/cmake/macoro "${ROOT_DIR}/.deps/libote/lib/cmake/macoro"
+fi

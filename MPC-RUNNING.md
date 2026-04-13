@@ -1,81 +1,120 @@
 # MPC Running
 
-This file is for the libOTe-backed MPC tooling in this repository. It is
-separate from [README.md](/root/shrincs-cpp/README.md), which documents the
-non-MPC library workflow.
+This file documents the supported build and run flow for the libOTe-backed
+MPC tooling in this repository.
 
-## Current Build Outputs
+It is separate from `README.md`, which stays focused on the non-MPC library
+workflow.
 
-The main locally built MPC binaries are:
+## Supported Environment
 
-- [mpc_simulator_libote](/root/shrincs-cpp/.build/mpc_simulator_libote/mpc_simulator_libote)
-- [mpc_stateful_leaf_gmw](/root/shrincs-cpp/.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw)
-- [mpc_prf_msg_gmw](/root/shrincs-cpp/.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw)
-
-The pinned dependency trees used by those binaries are:
-
-- libOTe sources: `/root/shrincs-cpp/.sources/libOTe`
-- liboqs sources: `/root/shrincs-cpp/.sources/liboqs`
-- local silent libOTe install: `/root/shrincs-cpp/.deps/libote-silent`
-
-## Build Steps
-
-If the pinned sources are missing:
+The supported entry point is the repository flake shell:
 
 ```bash
-cd /root/shrincs-cpp
-./tools/fetch-mpc-sources.sh
+nix develop
 ```
 
-If the local silent libOTe install is missing:
+or one-shot commands through it:
 
 ```bash
-cd /root/shrincs-cpp
+nix develop -c <command>
+```
+
+Use the flake shell for every MPC step:
+
+- fetching pinned sources;
+- bootstrapping the local libOTe install;
+- building MPC tools;
+- running smokes, setup, signing, verification, and benches.
+
+Do not mix host compilers or host OpenSSL with this flow. The flake shell
+pins the compiler toolchain, exports `CC` and `CXX`, and exports the
+OpenSSL variables consumed by the local CMake builds.
+
+## First-Time Setup
+
+From the repo root, inside `nix develop`:
+
+```bash
+./tools/fetch-mpc-sources.sh
 ./tools/bootstrap-libote-silent.sh
 ```
 
-To build the main MPC binaries:
+This produces:
+
+- pinned sources in `.sources/libOTe` and `.sources/liboqs`;
+- the local silent libOTe install in `.deps/libote-silent`.
+
+## Preferred Commands
+
+These wrappers rebuild the needed binary in `Release` and then run it:
+
+- `./tools/prf-gmw-smoke.sh`
+- `./tools/stateful-leaf-gmw-smoke.sh`
+- `./tools/mpc-simulator-libote.sh`
+- `./tools/mpc-simulator-libote-smoke.sh`
+- `./tools/mpc-simulator-libote-faults.sh`
+- `./tools/mpc-libote-bench.sh`
+- `./tools/run-tests.sh`
+
+Examples:
 
 ```bash
-cd /root/shrincs-cpp
+./tools/prf-gmw-smoke.sh prf-smoke
+./tools/stateful-leaf-gmw-smoke.sh leaf-smoke 1
+./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim
+./tools/run-tests.sh
+```
 
+## Manual Build Outputs
+
+The main MPC binaries are built under `.build/`:
+
+- `.build/mpc_simulator_libote/mpc_simulator_libote`
+- `.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw`
+- `.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw`
+
+If you need to rebuild them manually, stay inside `nix develop` and run:
+
+```bash
 cmake -S tools/mpc_simulator_libote \
   -B .build/mpc_simulator_libote \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH='/root/shrincs-cpp/.deps/libote-silent'
+  -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
 cmake --build .build/mpc_simulator_libote
 
 cmake -S tools/mpc_stateful_leaf_gmw \
   -B .build/mpc_stateful_leaf_gmw \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH='/root/shrincs-cpp/.deps/libote-silent'
+  -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
 cmake --build .build/mpc_stateful_leaf_gmw
 
 cmake -S tools/mpc_prf_msg_gmw \
   -B .build/mpc_prf_msg_gmw \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH='/root/shrincs-cpp/.deps/libote-silent'
+  -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
 cmake --build .build/mpc_prf_msg_gmw
 ```
 
+The wrapper scripts above are the preferred path.
+
 ## Main CLI
 
-The primary operator-facing binary is:
-
-- [mpc_simulator_libote](/root/shrincs-cpp/.build/mpc_simulator_libote/mpc_simulator_libote)
-
-Its supported commands are:
+`mpc_simulator_libote` supports:
 
 ```bash
-mpc_simulator_libote setup <directory>
+mpc_simulator_libote setup <directory> [stateful_only|full]
 mpc_simulator_libote inspect <directory>
 mpc_simulator_libote sign <directory> <sid> <message-hex>
+mpc_simulator_libote sign-stateless <directory> <sid> <message-hex>
 mpc_simulator_libote verify <directory> <message-hex> <signature-hex>
 mpc_simulator_libote wrong-share-burn <directory> <sid> <message-hex>
 ```
+
+The `setup` mode defaults to `stateful_only`.
 
 ## Useful Environment Knobs
 
@@ -83,52 +122,78 @@ mpc_simulator_libote wrong-share-burn <directory> <sid> <message-hex>
 - `SHRINCS_LIBOTE_STATEFUL_Q_RANGE`
 - `SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE`
 
-Unset means the current full real-MPC setup path.
+Unset means the current full-range path for that stage.
 
-## Quick Reduced-Range Smoke
+## Quick Stateful Smoke
+
+Inside `nix develop`:
 
 ```bash
-cd /root/shrincs-cpp
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-stateful
+./tools/mpc-simulator-libote.sh inspect /tmp/mpc-stateful
+./tools/mpc-simulator-libote.sh sign \
+  /tmp/mpc-stateful \
+  sid-1 \
+  000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+```
+
+## Reduced `full` Mode Smoke
+
+Inside `nix develop`:
+
+```bash
 export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1
 export SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1
 
-./.build/mpc_simulator_libote/mpc_simulator_libote setup /tmp/mpc-sim-test
-./.build/mpc_simulator_libote/mpc_simulator_libote inspect /tmp/mpc-sim-test
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-full-reduced full
+./tools/mpc-simulator-libote.sh inspect /tmp/mpc-full-reduced
+./tools/mpc-simulator-libote.sh sign-stateless \
+  /tmp/mpc-full-reduced \
+  sid-stateless-1 \
+  000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ```
 
 ## Full Setup / Pubkey Generation
 
-```bash
-cd /root/shrincs-cpp
-export SHRINCS_LIBOTE_SETUP_THREADS=16
+Inside `nix develop`:
 
-./.build/mpc_simulator_libote/mpc_simulator_libote setup /tmp/mpc-sim-full
+```bash
+export SHRINCS_LIBOTE_SETUP_THREADS=16
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-sim-full
 ```
 
-This is the long-running command that performs the full setup and public-key
-generation path.
+This is the long-running stateful setup and public-key-generation path.
 
 ## Inspect, Sign, Verify
 
-Inspect a saved setup:
+Inspect:
 
 ```bash
-./.build/mpc_simulator_libote/mpc_simulator_libote inspect /tmp/mpc-sim-full
+./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim-full
 ```
 
-Sign a 32-byte message encoded as hex:
+Stateful sign:
 
 ```bash
-./.build/mpc_simulator_libote/mpc_simulator_libote sign \
+./tools/mpc-simulator-libote.sh sign \
   /tmp/mpc-sim-full \
   sid-1 \
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ```
 
-Verify a produced signature:
+Stateless sign from a `full` setup:
 
 ```bash
-./.build/mpc_simulator_libote/mpc_simulator_libote verify \
+./tools/mpc-simulator-libote.sh sign-stateless \
+  /tmp/mpc-sim-full \
+  sid-stateless-1 \
+  000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
+```
+
+Verify:
+
+```bash
+./tools/mpc-simulator-libote.sh verify \
   /tmp/mpc-sim-full \
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f \
   <signature-hex>
@@ -137,78 +202,31 @@ Verify a produced signature:
 ## Fault Check
 
 ```bash
-./.build/mpc_simulator_libote/mpc_simulator_libote wrong-share-burn \
+./tools/mpc-simulator-libote.sh wrong-share-burn \
   /tmp/mpc-sim-full \
   sid-bad \
   000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f
 ```
 
-## Helper Binaries
-
-PRF smoke:
-
-```bash
-cd /root/shrincs-cpp
-./.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw prf-smoke
-```
-
-This prints the online `prf_msg` split for one MPC SHA batch:
-
-- `base_ot_ms`: `DefaultBaseOT` setup time
-- `triple_ot_expand_ms`: silent triple expansion time after base OTs are set
-- `triple_materialize_ms`: local conversion and triple-correlation checks
-- `triple_generation_ms`: total triple-generation block time
-- `circuit_eval_ms`: GMW SHA circuit evaluation time
-- matching byte counters for base OT, triple OT, and total traffic
-
-Stateful leaf smoke:
-
-```bash
-cd /root/shrincs-cpp
-./.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw leaf-smoke 1
-```
-
-This prints the offline WOTS leaf split for one stateful leaf `q=1`:
-
-- `step1_*`, `step2_*`, `step3_*`: per-hash-step timings and byte counters
-- aggregate `base_ot_ms`, `triple_ot_expand_ms`,
-  `triple_materialize_ms`, `triple_generation_ms`, `circuit_eval_ms`
-- aggregate traffic over all three leaf steps
-
 ## Measurement Flow
 
-To rebuild the measurement binaries in `Release` and run the low-noise
-timing commands:
+Low-noise micro-bench commands:
 
 ```bash
-cd /root/shrincs-cpp
-
-cmake -S tools/mpc_prf_msg_gmw \
-  -B .build/mpc_prf_msg_gmw \
-  -GNinja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH='/root/shrincs-cpp/.deps/libote-silent'
-cmake --build .build/mpc_prf_msg_gmw
-
-cmake -S tools/mpc_stateful_leaf_gmw \
-  -B .build/mpc_stateful_leaf_gmw \
-  -GNinja \
-  -DCMAKE_BUILD_TYPE=Release \
-  -DCMAKE_PREFIX_PATH='/root/shrincs-cpp/.deps/libote-silent'
-cmake --build .build/mpc_stateful_leaf_gmw
-
-./.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw prf-smoke
-./.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw leaf-smoke 1
+./tools/prf-gmw-smoke.sh prf-smoke
+./tools/stateful-leaf-gmw-smoke.sh leaf-smoke 1
 ```
 
-To rebuild all measurement tools and collect one reduced benchmark pass:
+One reduced benchmark pass:
 
 ```bash
-cd /root/shrincs-cpp
 export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1
 export SHRINCS_LIBOTE_SETUP_THREADS=16
 ./tools/mpc-libote-bench.sh 1
 ```
 
-The benchmark output includes the same phase split for `prf_msg` and one
-offline stateful leaf batch, plus reduced setup/sign wall-clock timings.
+The bench output includes:
+
+- `prf_msg` phase timings and traffic;
+- one offline stateful leaf batch timing split;
+- setup wall-clock timings.
