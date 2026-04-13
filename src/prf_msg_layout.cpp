@@ -21,9 +21,9 @@ namespace MPC
         const unsigned char* pk_seed,
         const std::vector<unsigned char>& message)
     {
-        if (message.size() != 32)
+        if (message.size() > 67)
         {
-            throw std::runtime_error("stateful prf_msg layout currently expects a 32-byte message");
+            throw std::runtime_error("two-block prf_msg layout expects a message length in [0, 67]");
         }
 
         StatefulPrfMsgLayout layout{};
@@ -31,21 +31,34 @@ namespace MPC
         layout.block1.fill(0);
 
         // Block 0 is:
-        //   sk_prf[16] || pk_seed[16] || opt_rand[16] || message[0..15]
+        //   sk_prf[16] || pk_seed[16] || opt_rand[16] || message prefix
         // For the current stateful path, opt_rand == pk_seed.
         memcpy(layout.block0_template.data() + N, pk_seed, N);
         memcpy(layout.block0_template.data() + 2 * N, pk_seed, N);
-        memcpy(layout.block0_template.data() + 3 * N, message.data(), 16);
+        const size_t block0_message_len = std::min<size_t>(16, message.size());
+        if (block0_message_len != 0)
+        {
+            memcpy(
+                layout.block0_template.data() + 3 * N,
+                message.data(),
+                block0_message_len);
+        }
 
         // Block 1 is:
-        //   message[16..31] || expand_counter_be(0) || 0x80 || zero padding || bitlen(84 * 8)
-        memcpy(layout.block1.data(), message.data() + 16, 16);
-        layout.block1[19] = 0x00;
-        layout.block1[18] = 0x00;
-        layout.block1[17] = 0x00;
-        layout.block1[16] = 0x00;
-        layout.block1[20] = 0x80;
-        store_be64(84ull * 8ull, layout.block1.data() + 56);
+        //   remaining message bytes || expand_counter_be(0) || 0x80 || zero padding || bitlen
+        size_t block1_offset = 0;
+        if (message.size() > 16)
+        {
+            const size_t block1_message_len = message.size() - 16;
+            memcpy(
+                layout.block1.data(),
+                message.data() + 16,
+                block1_message_len);
+            block1_offset += block1_message_len;
+        }
+        block1_offset += 4; // expand_counter_be(0)
+        layout.block1[block1_offset] = 0x80;
+        store_be64((52ull + message.size()) * 8ull, layout.block1.data() + 56);
 
         return layout;
     }

@@ -31,6 +31,14 @@ namespace MPC
         uint32_t keypair,
         bool stateful,
         LibOteStatefulLeafGmwMetrics* metrics = nullptr);
+    LibOteStatefulLeafBatchResult libote_secure_stateless_tree_leaf_chain_cache_gmw(
+        const unsigned char* lhs_start_shares,
+        const unsigned char* rhs_start_shares,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t keypair,
+        LibOteStatefulLeafGmwMetrics* metrics = nullptr);
 
     LibOteStatefulLeafBatchResult libote_secure_stateful_leaf_chain_cache_gmw(
         const unsigned char* lhs_start_shares,

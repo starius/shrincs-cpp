@@ -47,6 +47,20 @@ namespace MPC
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed,
         std::vector<unsigned char>* stateful_chain_cache_out = nullptr);
+    std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints(
+        const unsigned char* endpoints,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t idx);
+    void derive_stateless_xmss_auth_path_from_share_seeds(
+        const unsigned char* lhs_stateless_seed_share,
+        const unsigned char* rhs_stateless_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t leaf_idx,
+        unsigned char* out);
     std::array<unsigned char, N> derive_top_stateless_leaf_from_endpoints(
         const unsigned char* endpoints,
         const unsigned char* pk_seed,

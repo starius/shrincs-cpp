@@ -684,6 +684,25 @@ namespace
         return static_cast<uint32_t>(parsed);
     }
 
+    std::vector<unsigned char> reveal_leaf_chain_values(
+        const MPC::LibOteStatefulLeafBatchResult& leaf_result,
+        const unsigned char* msg_digits)
+    {
+        std::vector<unsigned char> chain_values(L * N);
+        for (uint32_t chain = 0; chain < L; ++chain)
+        {
+            const size_t cache_offset =
+                (static_cast<size_t>(chain) * W + msg_digits[chain]) * N;
+            for (uint32_t i = 0; i < N; ++i)
+            {
+                chain_values[static_cast<size_t>(chain) * N + i] =
+                    leaf_result.left_cache[cache_offset + i] ^
+                    leaf_result.right_cache[cache_offset + i];
+            }
+        }
+        return chain_values;
+    }
+
     template <typename Task>
     void parallel_indexed(uint32_t item_count, Task&& task)
     {
@@ -1009,15 +1028,25 @@ namespace
                 const unsigned char* pk_seed,
                 const std::array<unsigned char, R_LEN>& r,
                 const std::array<uint32_t, K>& indices,
-                const std::vector<unsigned char>& public_fors_auth_tree) override
+                const std::vector<unsigned char>&) override
             {
-                return m_cleartext.secure_fors_sign(
-                    lhs,
-                    rhs,
-                    pk_seed,
-                    r,
-                    indices,
-                    public_fors_auth_tree);
+                std::array<unsigned char, 32> adrs{};
+                SHA256_CTX hash_ctx;
+                SHA256_Init(&hash_ctx);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed, N);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+
+                auto sig = FORS_C::fors_sign_from_share_seeds(
+                    lhs.stateless_seed_share.data(),
+                    rhs.stateless_seed_share.data(),
+                    hash_ctx,
+                    adrs.data(),
+                    r.data(),
+                    indices.data());
+                std::vector<unsigned char> out(sig, sig + FORS_SIGN_LEN);
+                delete[] sig;
+                return out;
             }
 
             std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
@@ -1031,16 +1060,104 @@ namespace
                 uint32_t leaf_idx,
                 const std::vector<unsigned char>& public_tree_leaves) override
             {
-                return m_cleartext.secure_stateless_xmss_sign_layer(
-                    lhs,
-                    rhs,
+                auto r = MPC::libote_secure_prf_msg_gmw(
+                    lhs.prf_share,
+                    rhs.prf_share,
+                    pk_seed,
+                    message,
+                    nullptr);
+
+                std::array<unsigned char, 32> adrs{};
+                SHA256_CTX hash_ctx;
+                SHA256_Init(&hash_ctx);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, pk_seed, N);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+                hash_ctx = sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+                setLayerAddress(adrs.data(), layer);
+                setTreeAddress(adrs.data(), 0, tree_addr);
+
+                unsigned char digest[N];
+                unsigned char msg_digits[L];
+                uint32_t ctr = 0;
+                WOTS_C::wots_prepare_signature_inputs(
+                    message.data(),
+                    message.size(),
+                    r.data(),
                     pk_seed,
                     pk_root,
-                    message,
+                    adrs.data(),
+                    leaf_idx,
+                    false,
+                    true,
+                    digest,
+                    &ctr,
+                    msg_digits);
+
+                std::vector<unsigned char> lhs_start_shares(L * N);
+                std::vector<unsigned char> rhs_start_shares(L * N);
+                MPC::derive_stateless_wots_start_share_batch(
+                    lhs.stateless_seed_share.data(),
+                    pk_seed,
                     layer,
                     tree_addr,
                     leaf_idx,
-                    public_tree_leaves);
+                    lhs_start_shares.data());
+                MPC::derive_stateless_wots_start_share_batch(
+                    rhs.stateless_seed_share.data(),
+                    pk_seed,
+                    layer,
+                    tree_addr,
+                    leaf_idx,
+                    rhs_start_shares.data());
+                auto selected_result =
+                    MPC::libote_secure_stateless_tree_leaf_chain_cache_gmw(
+                        lhs_start_shares.data(),
+                        rhs_start_shares.data(),
+                        pk_seed,
+                        layer,
+                        tree_addr,
+                        leaf_idx,
+                        nullptr);
+
+                auto chain_values = reveal_leaf_chain_values(
+                    selected_result,
+                    msg_digits);
+                auto wots_sig = WOTS_C::wots_signature_from_parts(
+                    r.data(),
+                    ctr,
+                    chain_values.data());
+                std::array<unsigned char, H_PRIME * N> auth_bytes{};
+                unsigned char* auth = auth_bytes.data();
+                if (public_tree_leaves.empty())
+                {
+                    MPC::derive_stateless_xmss_auth_path_from_share_seeds(
+                        lhs.stateless_seed_share.data(),
+                        rhs.stateless_seed_share.data(),
+                        pk_seed,
+                        layer,
+                        tree_addr,
+                        leaf_idx,
+                        auth_bytes.data());
+                }
+                else
+                {
+                    auth = XMSS::xmss_auth_path_from_leaves(
+                        public_tree_leaves.data(),
+                        hash_ctx,
+                        adrs.data(),
+                        H_PRIME,
+                        leaf_idx);
+                }
+
+                std::array<unsigned char, XMSS_SIGN_LEN> sig{};
+                std::memcpy(sig.data(), wots_sig, WOTS_SIGN_LEN);
+                std::memcpy(sig.data() + WOTS_SIGN_LEN, auth, H_PRIME * N);
+                if (!public_tree_leaves.empty())
+                {
+                    delete[] auth;
+                }
+                delete[] wots_sig;
+                return sig;
             }
 
         private:

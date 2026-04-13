@@ -114,21 +114,6 @@ namespace MPC
     {
         const auto combined = combine_dealerless_secret_shares(lhs, rhs);
 
-        std::vector<unsigned char> current_tree_leaves;
-        const std::vector<unsigned char>* current_tree_leaves_ptr =
-            &public_tree_leaves;
-        if (current_tree_leaves_ptr->empty())
-        {
-            current_tree_leaves = derive_stateless_xmss_leaves_from_share_seeds(
-                lhs.stateless_seed_share.data(),
-                rhs.stateless_seed_share.data(),
-                pk_seed,
-                layer,
-                tree_addr,
-                H_PRIME);
-            current_tree_leaves_ptr = &current_tree_leaves;
-        }
-
         std::vector<unsigned char> lhs_starts(L * N);
         std::vector<unsigned char> rhs_starts(L * N);
         std::vector<unsigned char> starts(L * N);
@@ -172,18 +157,37 @@ namespace MPC
             leaf_idx,
             false,
             true);
-        auto auth = XMSS::xmss_auth_path_from_leaves(
-            current_tree_leaves_ptr->data(),
-            hash_ctx,
-            adrs.data(),
-            H_PRIME,
-            leaf_idx);
+        std::array<unsigned char, H_PRIME * N> auth_bytes{};
+        unsigned char* auth = auth_bytes.data();
+        if (public_tree_leaves.empty())
+        {
+            derive_stateless_xmss_auth_path_from_share_seeds(
+                lhs.stateless_seed_share.data(),
+                rhs.stateless_seed_share.data(),
+                pk_seed,
+                layer,
+                tree_addr,
+                leaf_idx,
+                auth_bytes.data());
+        }
+        else
+        {
+            auth = XMSS::xmss_auth_path_from_leaves(
+                public_tree_leaves.data(),
+                hash_ctx,
+                adrs.data(),
+                H_PRIME,
+                leaf_idx);
+        }
 
         std::array<unsigned char, XMSS_SIGN_LEN> sig{};
         memcpy(sig.data(), wots_sig, WOTS_SIGN_LEN);
         memcpy(sig.data() + WOTS_SIGN_LEN, auth, H_PRIME * N);
 
-        delete[] auth;
+        if (!public_tree_leaves.empty())
+        {
+            delete[] auth;
+        }
         delete[] wots_sig;
         return sig;
     }

@@ -42,6 +42,13 @@ namespace MPC
         uint32_t idx,
         uint32_t chain,
         uint32_t hash_index);
+    StatefulChainHashLayout build_stateless_chain_step_layout_in_tree(
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t keypair,
+        uint32_t chain,
+        uint32_t hash_index);
 
     std::array<unsigned char, N> derive_wots_start_share(
         const unsigned char* wots_start_share_seed,

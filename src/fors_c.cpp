@@ -1,8 +1,7 @@
 #include "fors_c.h"
 
 #include <cstring>
-#include <vector>
-
+#include <stdexcept>
 namespace FORS_C {
     namespace
     {
@@ -55,103 +54,36 @@ namespace FORS_C {
             }
         }
 
-        void fors_leaf_from_share_seeds_into(
+        void fors_tree_node_from_share_seeds_into(
             const unsigned char* lhs_seed_share,
             const unsigned char* rhs_seed_share,
             SHA256_CTX hash_ctx,
             unsigned char* adrs,
             uint32_t tree_idx,
-            uint32_t leaf_idx,
+            uint32_t height,
+            uint32_t node_idx,
             unsigned char* out)
         {
-            unsigned char sk[N];
-            fors_sk_gen_from_share_seeds_into(
-                lhs_seed_share,
-                rhs_seed_share,
-                hash_ctx,
-                adrs,
-                tree_idx,
-                leaf_idx,
-                sk);
+            unsigned char lhs[N];
+            unsigned char rhs[N];
 
-            setTypeAndClear(adrs, FORS_HASH);
+            setTypeAndClear(adrs, FORS_TREE);
             setKeyPairAddress(adrs, tree_idx);
-            setTreeHeight(adrs, 0);
-            setTreeIndex(adrs, leaf_idx);
+            setTreeHeight(adrs, height);
+            setTreeIndex(adrs, node_idx);
 
             auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
-            ctx = sha256_add_to_ctx(ctx, sk, N);
-            sha256_finalize(ctx, out);
-        }
+            ctx = sha256_add_to_ctx(ctx, lhs_seed_share, N);
+            sha256_finalize(ctx, lhs);
 
-        unsigned char* fors_auth_path_from_share_seeds_iterative(
-            const unsigned char* lhs_seed_share,
-            const unsigned char* rhs_seed_share,
-            SHA256_CTX hash_ctx,
-            unsigned char* adrs,
-            uint32_t tree_idx,
-            uint32_t leaf_idx)
-        {
-            const uint32_t leaf_count = 1u << A;
-            std::vector<unsigned char> level_nodes(
-                static_cast<size_t>(leaf_count) * N);
-            for (uint32_t i = 0; i < leaf_count; ++i)
+            ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
+            ctx = sha256_add_to_ctx(ctx, rhs_seed_share, N);
+            sha256_finalize(ctx, rhs);
+
+            for (uint32_t i = 0; i < N; ++i)
             {
-                fors_leaf_from_share_seeds_into(
-                    lhs_seed_share,
-                    rhs_seed_share,
-                    hash_ctx,
-                    adrs,
-                    tree_idx,
-                    i,
-                    level_nodes.data() + static_cast<size_t>(i) * N);
+                out[i] = lhs[i] ^ rhs[i];
             }
-
-            unsigned char* auth = new unsigned char[A * N];
-            uint32_t current_leaf_idx = leaf_idx;
-            uint32_t current_level_count = leaf_count;
-            for (uint32_t height = 0; height < A; ++height)
-            {
-                const uint32_t sibling_idx = current_leaf_idx ^ 1u;
-                std::memcpy(
-                    auth + static_cast<size_t>(height) * N,
-                    level_nodes.data() + static_cast<size_t>(sibling_idx) * N,
-                    N);
-
-                std::vector<unsigned char> next_level_nodes(
-                    static_cast<size_t>(current_level_count / 2) * N);
-                for (uint32_t parent_idx = 0;
-                     parent_idx < current_level_count / 2;
-                     ++parent_idx)
-                {
-                    setTypeAndClear(adrs, FORS_TREE);
-                    setKeyPairAddress(adrs, tree_idx);
-                    setTreeHeight(adrs, height + 1);
-                    setTreeIndex(adrs, parent_idx);
-
-                    auto ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
-                    ctx = sha256_add_to_ctx(
-                        ctx,
-                        level_nodes.data()
-                            + static_cast<size_t>(2 * parent_idx) * N,
-                        N);
-                    ctx = sha256_add_to_ctx(
-                        ctx,
-                        level_nodes.data()
-                            + static_cast<size_t>(2 * parent_idx + 1) * N,
-                        N);
-                    sha256_finalize(
-                        ctx,
-                        next_level_nodes.data()
-                            + static_cast<size_t>(parent_idx) * N);
-                }
-
-                level_nodes = std::move(next_level_nodes);
-                current_level_count /= 2;
-                current_leaf_idx >>= 1;
-            }
-
-            return auth;
         }
     }
 
@@ -461,13 +393,24 @@ namespace FORS_C {
         uint32_t tree_idx,
         uint32_t leaf_idx)
     {
-        return fors_auth_path_from_share_seeds_iterative(
-            lhs_seed_share,
-            rhs_seed_share,
-            hash_ctx,
-            adrs,
-            tree_idx,
-            leaf_idx);
+        unsigned char* auth = new unsigned char[A * N];
+        for (uint32_t height = 0; height < A; ++height)
+        {
+            const uint32_t sibling_start =
+                ((leaf_idx ^ (1u << height)) >> height) << height;
+            const uint32_t node_idx = sibling_start >> height;
+            fors_tree_node_from_share_seeds_into(
+                lhs_seed_share,
+                rhs_seed_share,
+                hash_ctx,
+                adrs,
+                tree_idx,
+                height,
+                node_idx,
+                auth + static_cast<size_t>(height) * N);
+        }
+
+        return auth;
     }
 
     unsigned char* fors_sign(const unsigned char* message, uint32_t message_len, const unsigned char* sk_seed, const unsigned char* sk_prf, const unsigned char* pk_seed, const unsigned char* pk_root, SHA256_CTX hash_ctx, unsigned char* adrs, unsigned char* digest_out)

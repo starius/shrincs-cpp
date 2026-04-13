@@ -110,12 +110,29 @@ namespace MPC
         uint32_t chain,
         uint32_t hash_index)
     {
-        return make_layout(
+        return build_stateless_chain_step_layout_in_tree(
             pk_seed,
             D - 1,
             0,
-            SL_WOTS_HASH,
             idx,
+            chain,
+            hash_index);
+    }
+
+    StatefulChainHashLayout build_stateless_chain_step_layout_in_tree(
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t keypair,
+        uint32_t chain,
+        uint32_t hash_index)
+    {
+        return make_layout(
+            pk_seed,
+            layer,
+            tree_addr,
+            SL_WOTS_HASH,
+            keypair,
             chain,
             hash_index);
     }

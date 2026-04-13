@@ -2,7 +2,6 @@
 #define FORS_C_H
 
 #include <cmath>
-#include <stdexcept>
 #include <array>
 #include "address.h"
 #include "constants.h"

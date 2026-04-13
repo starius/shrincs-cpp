@@ -102,7 +102,7 @@ namespace MPC
             return public_material;
         }
 
-        std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints(
+        std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints_impl(
             const unsigned char* endpoints,
             const unsigned char* pk_seed,
             uint32_t layer,
@@ -174,7 +174,7 @@ namespace MPC
                         N);
                 }
 
-                const auto leaf = derive_stateless_xmss_leaf_from_endpoints(
+                const auto leaf = derive_stateless_xmss_leaf_from_endpoints_impl(
                     endpoints.data(),
                     pk_seed,
                     layer,
@@ -339,6 +339,67 @@ namespace MPC
 
             delete[] adrs;
             return artifacts;
+        }
+    }
+
+    std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints(
+        const unsigned char* endpoints,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t idx)
+    {
+        return derive_stateless_xmss_leaf_from_endpoints_impl(
+            endpoints,
+            pk_seed,
+            layer,
+            tree_addr,
+            idx);
+    }
+
+    void derive_stateless_xmss_auth_path_from_share_seeds(
+        const unsigned char* lhs_stateless_seed_share,
+        const unsigned char* rhs_stateless_seed_share,
+        const unsigned char* pk_seed,
+        uint32_t layer,
+        uint64_t tree_addr,
+        uint32_t leaf_idx,
+        unsigned char* out)
+    {
+        std::array<unsigned char, 32> adrs{};
+        SHA256_CTX hash_ctx;
+        SHA256_Init(&hash_ctx);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, pk_seed, N);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+        hash_ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs.data(), 16);
+
+        unsigned char lhs[N];
+        unsigned char rhs[N];
+        for (uint32_t height = 0; height < H_PRIME; ++height)
+        {
+            const uint32_t sibling_start =
+                ((leaf_idx ^ (1u << height)) >> height) << height;
+            const uint32_t node_idx = sibling_start >> height;
+
+            setLayerAddress(adrs.data(), layer);
+            setTreeAddress(adrs.data(), 0, tree_addr);
+            setTypeAndClear(adrs.data(), SL_TREE);
+            setTreeHeight(adrs.data(), height);
+            setTreeIndex(adrs.data(), node_idx);
+
+            auto ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+            ctx = HASH::sha256_add_to_ctx(ctx, lhs_stateless_seed_share, N);
+            HASH::sha256_finalize(ctx, lhs);
+
+            ctx = HASH::sha256_add_to_ctx(hash_ctx, adrs.data(), 32);
+            ctx = HASH::sha256_add_to_ctx(ctx, rhs_stateless_seed_share, N);
+            HASH::sha256_finalize(ctx, rhs);
+
+            xor_bytes(
+                lhs,
+                rhs,
+                N,
+                out + static_cast<size_t>(height) * N);
         }
     }
 
