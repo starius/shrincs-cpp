@@ -804,14 +804,23 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
     memcpy(opt_rand, pk.seed.data(), N);
 
     unsigned char r[R_LEN];
-    prf_msg(sk.prf.data(), pk.seed.data(), opt_rand, message.data(), message.size(), false, 0, R_LEN, r);
+    prf_msg(
+        sk.prf.data(),
+        artifacts.pk.seed.data(),
+        opt_rand,
+        message.data(),
+        message.size(),
+        false,
+        0,
+        R_LEN,
+        r);
 
     unsigned char* adrs = new unsigned char[32]();
 
     SHA256_CTX hash_ctx;
     SHA256_Init(&hash_ctx);
 
-    hash_ctx = sha256_add_to_ctx(hash_ctx, pk.seed.data(), N);
+    hash_ctx = sha256_add_to_ctx(hash_ctx, artifacts.pk.seed.data(), N);
     hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 32);
     hash_ctx = sha256_add_to_ctx(hash_ctx, adrs, 16);
 
@@ -821,7 +830,19 @@ TEST(MPCSetupTest, StatefulCacheAssemblesExpectedSignature) {
     unsigned char digest[N];
     unsigned char msg_digits[L];
     uint32_t ctr;
-    WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs, q, true, false, digest, &ctr, msg_digits);
+    WOTS_C::wots_prepare_signature_inputs(
+        message.data(),
+        message.size(),
+        r,
+        artifacts.pk.seed.data(),
+        artifacts.pk.root.data(),
+        adrs,
+        q,
+        true,
+        false,
+        digest,
+        &ctr,
+        msg_digits);
 
     unsigned char chain_values[L * N];
     MPC::copy_stateful_signature_chain_values(artifacts.stateful_chain_cache, q, msg_digits, chain_values);
