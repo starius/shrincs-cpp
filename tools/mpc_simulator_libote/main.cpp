@@ -244,7 +244,8 @@ int main(int argc, char** argv)
             const std::string sid = argv[3];
             auto message = MPC::hex_to_bytes(argv[4]);
             auto setup = MPC::load_local_simulator_setup(directory.string());
-            auto result = MPC::simulate_local_stateless_sign(setup, message, sid);
+            auto kernels = require_libote_backend();
+            auto result = MPC::simulate_local_stateless_sign(setup, message, sid, *kernels);
 
             std::cout << "backend=SilentOtTriple_GMW\n";
             std::cout << "sid=" << sid << "\n";

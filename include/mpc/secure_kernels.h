@@ -29,6 +29,23 @@ namespace MPC
                 const DealerlessSecretShares& rhs,
                 const unsigned char* pk_seed,
                 const std::vector<unsigned char>& message) = 0;
+            virtual std::vector<unsigned char> secure_fors_sign(
+                const DealerlessSecretShares& lhs,
+                const DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const std::array<unsigned char, R_LEN>& r,
+                const std::array<uint32_t, K>& indices,
+                const std::vector<unsigned char>& public_fors_auth_tree) = 0;
+            virtual std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
+                const DealerlessSecretShares& lhs,
+                const DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const unsigned char* pk_root,
+                const std::vector<unsigned char>& message,
+                uint32_t layer,
+                uint64_t tree_addr,
+                uint32_t leaf_idx,
+                const std::vector<unsigned char>& public_tree_leaves) = 0;
     };
 
     class CleartextSimulatorKernels : public SecureKernels
@@ -48,6 +65,23 @@ namespace MPC
                 const DealerlessSecretShares& rhs,
                 const unsigned char* pk_seed,
                 const std::vector<unsigned char>& message) override;
+            std::vector<unsigned char> secure_fors_sign(
+                const DealerlessSecretShares& lhs,
+                const DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const std::array<unsigned char, R_LEN>& r,
+                const std::array<uint32_t, K>& indices,
+                const std::vector<unsigned char>& public_fors_auth_tree) override;
+            std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
+                const DealerlessSecretShares& lhs,
+                const DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const unsigned char* pk_root,
+                const std::vector<unsigned char>& message,
+                uint32_t layer,
+                uint64_t tree_addr,
+                uint32_t leaf_idx,
+                const std::vector<unsigned char>& public_tree_leaves) override;
     };
 
     SecureKernels& default_secure_kernels();

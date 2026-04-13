@@ -100,6 +100,11 @@ namespace MPC
     LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
         LocalSimulatorSetup& setup,
         const std::vector<unsigned char>& message,
+        const std::string& sid,
+        SecureKernels& kernels);
+    LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
         const std::string& sid);
 }
 

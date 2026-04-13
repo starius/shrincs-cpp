@@ -1003,6 +1003,46 @@ namespace
                 return MPC::libote_secure_prf_msg_gmw(lhs.prf_share, rhs.prf_share, pk_seed, message, nullptr);
             }
 
+            std::vector<unsigned char> secure_fors_sign(
+                const MPC::DealerlessSecretShares& lhs,
+                const MPC::DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const std::array<unsigned char, R_LEN>& r,
+                const std::array<uint32_t, K>& indices,
+                const std::vector<unsigned char>& public_fors_auth_tree) override
+            {
+                return m_cleartext.secure_fors_sign(
+                    lhs,
+                    rhs,
+                    pk_seed,
+                    r,
+                    indices,
+                    public_fors_auth_tree);
+            }
+
+            std::array<unsigned char, XMSS_SIGN_LEN> secure_stateless_xmss_sign_layer(
+                const MPC::DealerlessSecretShares& lhs,
+                const MPC::DealerlessSecretShares& rhs,
+                const unsigned char* pk_seed,
+                const unsigned char* pk_root,
+                const std::vector<unsigned char>& message,
+                uint32_t layer,
+                uint64_t tree_addr,
+                uint32_t leaf_idx,
+                const std::vector<unsigned char>& public_tree_leaves) override
+            {
+                return m_cleartext.secure_stateless_xmss_sign_layer(
+                    lhs,
+                    rhs,
+                    pk_seed,
+                    pk_root,
+                    message,
+                    layer,
+                    tree_addr,
+                    leaf_idx,
+                    public_tree_leaves);
+            }
+
         private:
             MPC::CleartextSimulatorKernels m_cleartext;
     };

@@ -450,7 +450,8 @@ namespace MPC
     LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
         LocalSimulatorSetup& setup,
         const std::vector<unsigned char>& message,
-        const std::string& sid)
+        const std::string& sid,
+        SecureKernels& kernels)
     {
         if (setup.mode != LocalSimulatorMode::FULL)
         {
@@ -507,14 +508,6 @@ namespace MPC
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - public_prf_start).count();
 
-            const auto combined = combine_dealerless_secret_shares(
-                setup.party0.secret_shares,
-                setup.party1.secret_shares);
-            const unsigned char* lhs_stateless_seed_share =
-                setup.party0.secret_shares.stateless_seed_share.data();
-            const unsigned char* rhs_stateless_seed_share =
-                setup.party1.secret_shares.stateless_seed_share.data();
-
             std::array<unsigned char, 32> adrs{};
             SHA256_CTX hash_ctx;
             SHA256_Init(&hash_ctx);
@@ -560,13 +553,13 @@ namespace MPC
             store1.bind_transcript(sid, result.transcript_hash);
 
             const auto fors_auth_start = std::chrono::steady_clock::now();
-            auto fors_sig = FORS_C::fors_sign_from_share_seeds(
-                lhs_stateless_seed_share,
-                rhs_stateless_seed_share,
-                hash_ctx,
-                adrs.data(),
-                result.r.data(),
-                result.indices.data());
+            auto fors_sig = kernels.secure_fors_sign(
+                setup.party0.secret_shares,
+                setup.party1.secret_shares,
+                setup.public_artifacts.pk.seed.data(),
+                result.r,
+                result.indices,
+                {});
             result.metrics.fors_auth_build_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
                     std::chrono::steady_clock::now() - fors_auth_start).count();
@@ -584,94 +577,53 @@ namespace MPC
                 0,
                 tree_idx[0] * static_cast<uint32_t>(1u << H_PRIME) + leaf_idx[0]);
             auto msg = FORS_C::fors_pk_from_sig(
-                fors_sig,
+                fors_sig.data(),
                 result.indices.data(),
                 hash_ctx,
                 adrs.data());
 
             const auto xmss_start = std::chrono::steady_clock::now();
             auto ht_sig = std::make_unique<unsigned char[]>(XMSS_SIGN_LEN * D);
+            std::vector<unsigned char> current_msg(msg, msg + N);
+            delete[] msg;
             for (uint32_t layer = 0; layer < D; ++layer)
             {
                 setLayerAddress(adrs.data(), layer);
                 setTreeAddress(adrs.data(), 0, tree_idx[layer]);
-                std::vector<unsigned char> current_tree_leaves;
-                const std::vector<unsigned char>* current_tree_leaves_ptr =
-                    &setup.public_artifacts.top_stateless_leaves;
-                if (layer < D - 1)
-                {
-                    current_tree_leaves =
-                        derive_stateless_xmss_leaves_from_share_seeds(
-                            lhs_stateless_seed_share,
-                            rhs_stateless_seed_share,
-                            setup.public_artifacts.pk.seed.data(),
-                            layer,
-                            tree_idx[layer],
-                            H_PRIME);
-                    current_tree_leaves_ptr = &current_tree_leaves;
-                }
-
-                std::vector<unsigned char> lhs_starts(L * N);
-                std::vector<unsigned char> rhs_starts(L * N);
-                std::vector<unsigned char> starts(L * N);
-                derive_stateless_wots_start_share_batch(
-                    lhs_stateless_seed_share,
-                    setup.public_artifacts.pk.seed.data(),
-                    layer,
-                    tree_idx[layer],
-                    leaf_idx[layer],
-                    lhs_starts.data());
-                derive_stateless_wots_start_share_batch(
-                    rhs_stateless_seed_share,
-                    setup.public_artifacts.pk.seed.data(),
-                    layer,
-                    tree_idx[layer],
-                    leaf_idx[layer],
-                    rhs_starts.data());
-                xor_vectors(lhs_starts, rhs_starts, starts.data());
-
-                auto wots_sig = WOTS_C::wots_sign_from_starts(
-                    msg,
-                    N,
-                    starts.data(),
-                    combined.sk_prf.data(),
+                const std::vector<unsigned char> empty_tree_leaves;
+                const auto& public_tree_leaves =
+                    layer + 1 == D ? setup.public_artifacts.top_stateless_leaves
+                                   : empty_tree_leaves;
+                auto xmss_sig = kernels.secure_stateless_xmss_sign_layer(
+                    setup.party0.secret_shares,
+                    setup.party1.secret_shares,
                     setup.public_artifacts.pk.seed.data(),
                     setup.public_artifacts.pk.root.data(),
-                    hash_ctx,
-                    adrs.data(),
+                    current_msg,
+                    layer,
+                    tree_idx[layer],
                     leaf_idx[layer],
-                    false,
-                    true);
-                auto auth = XMSS::xmss_auth_path_from_leaves(
-                    current_tree_leaves_ptr->data(),
-                    hash_ctx,
-                    adrs.data(),
-                    H_PRIME,
-                    leaf_idx[layer]);
-
-                std::array<unsigned char, XMSS_SIGN_LEN> xmss_sig{};
-                memcpy(xmss_sig.data(), wots_sig, WOTS_SIGN_LEN);
-                memcpy(
-                    xmss_sig.data() + WOTS_SIGN_LEN,
-                    auth,
-                    H_PRIME * N);
+                    public_tree_leaves);
                 memcpy(
                     ht_sig.get() + XMSS_SIGN_LEN * layer,
                     xmss_sig.data(),
                     XMSS_SIGN_LEN);
 
-                delete[] msg;
                 if (layer < D - 1)
                 {
-                    msg = XMSS::xmss_root_from_leaves(
-                        current_tree_leaves_ptr->data(),
+                    auto next_msg = XMSS::xmss_pk_from_sig(
+                        xmss_sig.data(),
+                        xmss_sig.data() + WOTS_SIGN_LEN,
+                        current_msg.data(),
+                        setup.public_artifacts.pk.seed.data(),
+                        setup.public_artifacts.pk.root.data(),
                         hash_ctx,
                         adrs.data(),
-                        H_PRIME);
+                        H_PRIME,
+                        leaf_idx[layer]);
+                    current_msg.assign(next_msg, next_msg + N);
+                    delete[] next_msg;
                 }
-
-                delete[] auth;
-                delete[] wots_sig;
             }
             result.metrics.xmss_ht_ms =
                 std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -684,14 +636,12 @@ namespace MPC
                 N);
             memcpy(
                 result.signature.data() + N,
-                fors_sig,
+                fors_sig.data(),
                 FORS_SIGN_LEN);
             memcpy(
                 result.signature.data() + N + FORS_SIGN_LEN,
                 ht_sig.get(),
                 XMSS_SIGN_LEN * D);
-
-            delete[] fors_sig;
 
             if (!SHRINCS::shrincs_verify(
                     message,
@@ -716,5 +666,17 @@ namespace MPC
             burn_if_reserved(store1, sid);
             throw;
         }
+    }
+
+    LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
+        const std::string& sid)
+    {
+        return simulate_local_stateless_sign(
+            setup,
+            message,
+            sid,
+            default_secure_kernels());
     }
 }
