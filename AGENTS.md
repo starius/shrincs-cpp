@@ -2,24 +2,20 @@
 
 ## Working Context
 
-- This repository now runs directly on the current server in
-  `/root/shrincs-cpp`.
-- Do not use SSH/rsync mirror workflows or reintroduce `tools/remote-*` helpers.
-- Use the local/server checkout as the source of truth.
+- Use [intro-and-plan.md](./intro-and-plan.md) for the long-form scheme and MPC
+  background.
+- Use [TODO.md](./TODO.md) as the active execution log, bug list, and backlog.
+- Use [MPC-RUNNING.md](./MPC-RUNNING.md) for the supported flake-based build
+  and run workflow.
 
 ## Current Project State
 
-- The branch has a full end-to-end real-MPC setup/sign/verify path for
-  the current stateful SHRINCS PoC.
-- The current handoff summary is in
-  [AI-HANDOFF.md](/root/shrincs-cpp/AI-HANDOFF.md).
-- The deeper branch history and design notes are in
-  [stateful-mpc-plan.md](/root/shrincs-cpp/stateful-mpc-plan.md) and
-  [TODO.md](/root/shrincs-cpp/TODO.md).
-- Recorded 2026-04-11 result in this checkout:
-  - full real setup: about `5209 s` with `SHRINCS_LIBOTE_SETUP_THREADS=16`
-  - first sign: about `1227 ms`
-  - verify: `valid=true`
+- `stateful_only` remains the stable fast baseline.
+- `full` setup has real MPC coverage for the current setup kernels.
+- `full` stateless signing has a high-priority correctness blocker recorded in
+  [TODO.md](./TODO.md): the current lower-XMSS auth shortcut is not tied to a
+  fixed subtree root, so the fast `full` stateless sign measurements are not
+  yet security-valid.
 
 ## Local Tooling
 
@@ -36,8 +32,8 @@
 
 ## Operating Rules
 
-- Keep scripts, docs, and instructions local-first.
-- Update handoff/docs when the operating model changes.
+- Keep scripts and docs environment-agnostic. Do not record host-specific or
+  path-specific operational notes in repo files or commit messages.
 - Do not run builds, tests, smokes, benchmarks, or long setup jobs
   unless explicitly requested.
 

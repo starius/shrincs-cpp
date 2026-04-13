@@ -914,35 +914,40 @@ Follow-up:
 
 ### 41. Use signature-shaped share-derived auth material for stateless signing
 
-Decision:
+Status update on 2026-04-13:
 
-- do not build or persist a full public FORS auth cache;
-- instead, derive FORS auth material and lower-XMSS auth material directly from
-  the two stateless share seeds as signature-shaped public outputs;
-- keep only the top XMSS auth path tied to the setup-built public top tree.
+- keep the FORS signature-shaped output design;
+- reject the lower-XMSS share-derived auth-path shortcut;
+- require lower stateless XMSS layers to be built from honest subtree material
+  at sign time so each higher-layer WOTS signs one fixed subtree root.
 
 Reason:
 
 - with `A=22`, a full FORS public cache is the wrong cost shape for this PoC;
-- the active signer only needs the selected signature-visible nodes, not a full
-  persisted stateless secret/public tree;
-- on 2026-04-13, both reduced and unreduced `full` sign/verify runs passed
-  after moving to this design, and `fors_auth_build_ms` dropped to `0`.
+- the active signer only needs the selected signature-visible FORS nodes, not a
+  full persisted FORS tree;
+- but deriving lower-XMSS auth nodes directly from the two stateless share
+  seeds is not tied to one fixed Merkle tree;
+- that means the same higher-layer WOTS leaf can end up signing different lower
+  roots on different uses, which is not acceptable.
 
 Follow-up:
 
-- package the reduced and unreduced `full` measurement flow into a dedicated
-  benchmark runner;
-- if more optimization is needed before CI, treat `top_stateless_wots_ms` and
-  `xmss_ht_ms` as the primary targets, not the public grind loop.
+- remove the lower-XMSS shortcut from the active `full` signer;
+- rebuild lower stateless XMSS subtrees honestly at sign time;
+- then remeasure the corrected `full` sign path before making more timing
+  claims.
 
 ### 42. Treat stateless sign as two selected-leaf XMSS kernels, not a FORS-heavy path
 
-Decision:
+Historical measurement update:
 
-- treat the current `full` stateless signer as dominated by two selected-leaf
-  XMSS/WOTS kernels, one per hypertree layer;
-- do not treat FORS as the first stateless optimization target anymore.
+- the 2026-04-13 fast `full` sign measurements were dominated by two
+  selected-leaf XMSS/WOTS kernels, one per hypertree layer;
+- keep the FORS conclusion;
+- do not treat the absolute `xmss_ht_ms` numbers from that run as
+  security-valid anymore, because they depended on the rejected lower-XMSS
+  auth shortcut.
 
 Reason:
 
@@ -951,8 +956,8 @@ Reason:
   - `fors_kernel_us` about `25-26`
   - `fors_pk_from_sig_us` about `19`
   - each XMSS layer spending about `8.6-8.9 s` inside the selected-leaf kernel;
-- that means the earlier intuition that a single FORS step should dominate is
-  wrong for the current design;
+- that means the earlier intuition that a single FORS step should dominate was
+  wrong for that design;
 - the sign path is now effectively:
   - public grind
   - negligible FORS reconstruction
@@ -960,16 +965,49 @@ Reason:
 
 Follow-up:
 
-- if sign-time optimization is needed before CI, instrument or optimize the
-  selected-leaf kernel path first;
-- keep `top_stateless_wots_ms` as the main setup-side optimization target.
+- after the lower-XMSS fix lands, rerun the stateless sign breakdown from
+  scratch;
+- only then decide whether sign-time optimization should target selected-leaf
+  kernels, honest lower-tree construction, or both.
+
+## High-Priority Correctness Bugs
+
+### 1. Lower stateless XMSS auth path is not tied to a fixed subtree root
+
+Status:
+
+- high priority;
+- blocks any security-valid claim for fast `full` stateless signing.
+
+Problem:
+
+- the current `full` signer derives lower-XMSS auth nodes directly from the two
+  stateless share seeds on demand;
+- that produces deterministic nodes for the queried path, but it does not bind
+  those nodes to one fixed lower Merkle tree;
+- as a result, a higher-layer WOTS leaf can sign different lower-tree roots on
+  different uses.
+
+Required fix:
+
+- build lower stateless XMSS subtrees honestly at sign time;
+- keep the top stateless tree committed by setup as it is now;
+- keep the public-coin `public_prf` grind outside MPC;
+- remeasure `full` only after the corrected signer is in place.
 
 ## Next Implementation Steps
 
-1. Add a dedicated stateless benchmark path for `full`.
-2. Decide whether the current `full` timings are already enough for the PoC
-   claim or whether `top_stateless_wots_ms` / `xmss_ht_ms` need another pass.
-3. Only then decide whether performance work or CI comes next.
+1. Replace the lower-XMSS share-derived auth-path shortcut with honest lower
+   tree construction at stateless sign time.
+2. Add regression coverage that a reused upper-layer WOTS leaf signs one fixed
+   lower-tree root, not a per-signature value.
+3. Rebuild the dedicated stateless benchmark path for corrected `full`
+   measurements.
+4. Add repeatable reduced and unreduced `full` timing runs, then include
+   multi-host and per-party-memory reporting if we still need stronger PoC
+   numbers.
+5. Only after the corrected measurements are stable, decide whether
+   optimization work or CI comes next.
 
 ## Scheme Idea Backlog
 
@@ -1026,3 +1064,54 @@ Good first candidate to analyze:
   - stateless sign slowdown if any,
   - code complexity,
   - and whether the PoC story improves enough to justify the refactor.
+
+## Engineering Idea Backlog
+
+### A. Parallelize the setup bottlenecks
+
+Idea:
+
+- parallelize cleartext/setup outer loops over stateful `q` values and top
+  stateless leaf indices;
+- rewrite tree reductions level-by-level so nodes at the same height can be
+  hashed in parallel;
+- batch more leaves per libOTe round if OT overhead still dominates.
+
+Why it is interesting:
+
+- the current unreduced `full` setup is still dominated by
+  `top_stateless_wots_ms`;
+- the old parallelization notes are still directionally right even though the
+  surrounding historical plan docs are no longer useful.
+
+### B. Add a real stateless benchmark harness
+
+Idea:
+
+- add one non-ad-hoc runner for reduced and unreduced `full`:
+  - setup
+  - `sign-stateless`
+  - verify
+  - cold/warm splits
+  - key metrics and wall-clock timing.
+
+Why it is interesting:
+
+- the current benchmark helpers are stronger on the stateful path than on the
+  stateless path;
+- once the lower-XMSS bug is fixed, this becomes the right place to freeze the
+  PoC timing story.
+
+### C. Decide whether to collapse the two simulator CLIs
+
+Idea:
+
+- decide whether the default simulator CLI should learn backend selection or
+  whether the separate libOTe CLI should stay as the long-term shape.
+
+Why it is interesting:
+
+- the codebase still carries both a default cleartext simulator and a separate
+  libOTe simulator path;
+- that split was useful during bring-up, but it may or may not remain the
+  right developer UX once the protocol work settles.
