@@ -6,9 +6,10 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 source "${ROOT_DIR}/tools/libote-local-common.sh"
 
 ensure_libote_silent
+BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_simulator_libote")"
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_simulator_libote" \
   "${ROOT_DIR}/.build/mpc_simulator_libote" \
   "${ROOT_DIR}/.deps/libote-silent"
 
-exec "${ROOT_DIR}/.build/mpc_simulator_libote/mpc_simulator_libote" "$@"
+exec "${BUILD_DIR}/mpc_simulator_libote" "$@"

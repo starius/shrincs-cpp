@@ -48,13 +48,17 @@ rebuild_release_tool \
   "${ROOT_DIR}/.build/mpc_simulator_libote" \
   "${ROOT_DIR}/.deps/libote-silent"
 
-PRF_BIN="${ROOT_DIR}/.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw"
-LEAF_BIN="${ROOT_DIR}/.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw"
-SIM_BIN="${ROOT_DIR}/.build/mpc_simulator_libote/mpc_simulator_libote"
-Q_RANGE="${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-207}"
-TOP_Q_RANGE="${SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE:-4096}"
+PRF_BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_prf_msg_gmw")"
+LEAF_BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_stateful_leaf_gmw")"
+SIM_BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_simulator_libote")"
+PRF_BIN="${PRF_BUILD_DIR}/mpc_prf_msg_gmw"
+LEAF_BIN="${LEAF_BUILD_DIR}/mpc_stateful_leaf_gmw"
+SIM_BIN="${SIM_BUILD_DIR}/mpc_simulator_libote"
+Q_RANGE="${SHRINCS_LIBOTE_STATEFUL_Q_RANGE:-$(shrincs_paramset_stateful_q_range_default)}"
+TOP_Q_RANGE="${SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE:-$(shrincs_paramset_top_xmss_leaf_range_default)}"
 SETUP_THREADS="${SHRINCS_LIBOTE_SETUP_THREADS:-8}"
 
+echo "paramset=$(shrincs_paramset)"
 echo "build_type=Release"
 echo "warm_samples=${ITERS}"
 echo "stateful_q_range=${Q_RANGE}"

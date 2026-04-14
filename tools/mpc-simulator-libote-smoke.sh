@@ -9,12 +9,13 @@ MESSAGE_HEX="${3:-000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e
 source "${ROOT_DIR}/tools/libote-local-common.sh"
 
 ensure_libote_silent
+BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_simulator_libote")"
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_simulator_libote" \
   "${ROOT_DIR}/.build/mpc_simulator_libote" \
   "${ROOT_DIR}/.deps/libote-silent"
 
-BIN="${ROOT_DIR}/.build/mpc_simulator_libote/mpc_simulator_libote"
+BIN="${BUILD_DIR}/mpc_simulator_libote"
 
 SETUP_OUT="$("${BIN}" setup "${STATE_DIR}")"
 printf '%s\n' "${SETUP_OUT}"

@@ -7,15 +7,18 @@ FILTER="${1:-}"
 source "${ROOT_DIR}/tools/libote-local-common.sh"
 
 require_nix_develop
+PARAMSET_DEFINE="$(shrincs_paramset_compile_define)"
+PARAMSET_LOWER="$(shrincs_paramset_lower)"
+TEST_BIN="${ROOT_DIR}/bin/run_tests-${PARAMSET_LOWER}"
 
 cd "${ROOT_DIR}"
 mkdir -p bin
 "${CXX:-c++}" -g -Wall -Wno-deprecated-declarations src/*.cpp tests/tests.cpp \
-  -I include -o bin/run_tests -lgtest -lpthread -fsanitize=address \
-  -fno-omit-frame-pointer -lssl -lcrypto -DSHRINCS_L
+  -I include -o "${TEST_BIN}" -lgtest -lpthread -fsanitize=address \
+  -fno-omit-frame-pointer -lssl -lcrypto "-D${PARAMSET_DEFINE}"
 
 if [[ -n "${FILTER}" ]]; then
-  exec "${ROOT_DIR}/bin/run_tests" --gtest_filter="${FILTER}"
+  exec "${TEST_BIN}" --gtest_filter="${FILTER}"
 fi
 
-exec "${ROOT_DIR}/bin/run_tests"
+exec "${TEST_BIN}"

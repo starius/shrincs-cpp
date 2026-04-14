@@ -1528,7 +1528,7 @@ TEST(SHRINCSTest, StatefulSignVerify) {
 
     delete[] signature;
 
-    state.q = 205;
+    state.q = HSF - 1;
     signature = shrincs_sign_stateful(message, sk, state);
     is_valid = shrincs_verify(message, signature, WOTS_SIGN_LEN + state.q * N + N, pk);
 
@@ -1536,7 +1536,7 @@ TEST(SHRINCSTest, StatefulSignVerify) {
 
     delete[] signature;
 
-    state.q = 206;
+    state.q = HSF;
     signature = shrincs_sign_stateful(message, sk, state);
     is_valid = shrincs_verify(message, signature, WOTS_SIGN_LEN + (state.q - 1) * N + N, pk);
 
@@ -1545,7 +1545,7 @@ TEST(SHRINCSTest, StatefulSignVerify) {
     delete[] signature;
 
     // Must fail
-    state.q = 207;
+    state.q = HSF + 1;
     try
     {
         signature = shrincs_sign_stateful(message, sk, state);
