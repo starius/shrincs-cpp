@@ -1071,10 +1071,10 @@ Current timing summary:
 
 | Paramset | Mode | Setup time | Sign time | Notes |
 | --- | --- | ---: | ---: | --- |
-| `SHRINCS_L` | `stateful_only` | `150091 ms` | `91 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
-| `SHRINCS_L` | `full` | `2998518 ms` | `2833455 ms` | unreduced corrected setup and corrected stateless sign, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
-| `SHRINCS_B` | `stateful_only` | `2296602 ms` | about `256 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16`; sign-only wall clock from a prepared setup |
-| `SHRINCS_B` | `full` | `374310 ms` | not completed | reduced setup only at `stateful_q_range=1`, `top_xmss_leaf_range=1`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_L` | `stateful_only` | about `2.50 min` | `91 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_L` | `full` | about `49.98 min` | about `47.22 min` | unreduced corrected setup and corrected stateless sign, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_B` | `stateful_only` | about `38.28 min` | about `256 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16`; sign-only wall clock from a prepared setup |
+| `SHRINCS_B` | `full` | about `6.24 min` | not completed | reduced setup only at `stateful_q_range=1`, `top_xmss_leaf_range=1`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `full` | about `13.93 h` | hours-scale | unreduced setup/sign estimate on the same 16-core host; not yet completed end to end |
 
 ## High-Priority Correctness Bugs
