@@ -1322,6 +1322,32 @@ Good first candidate to analyze:
   - code complexity,
   - and whether the PoC story improves enough to justify the refactor.
 
+### B. Truncated stateful `SHRINCS_B` capacity
+
+Idea:
+
+- keep the `SHRINCS_B` stateful branch, but precompute only the first `Q_cap`
+  stateful WOTS slots;
+- fill the remaining tail with deterministic public placeholder leaves;
+- publish the resulting root and refuse `q > Q_cap`.
+
+Why it is interesting:
+
+- current `SHRINCS_B` `stateful_only` setup is about `38.28 min`;
+- the measured one-slot lower bound is already about `3.08 min`;
+- so a reduced-capacity mode could plausibly cut setup into the
+  `3-4 min` range while keeping stateful sign latency fast.
+
+Main caveat:
+
+- this is a reduced-capacity variant, not full-capacity `SHRINCS_B`;
+- it helps `stateful_only` much more than unreduced `full`, because the latter
+  is dominated by the stateless side.
+
+Design note:
+
+- see [stateful-b-truncated-capacity.md](./stateful-b-truncated-capacity.md).
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks
