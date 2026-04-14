@@ -8,6 +8,39 @@ source "${ROOT_DIR}/tools/libote-local-common.sh"
 
 require_nix_develop
 
+PROFILE="$(shrincs_libote_base_ot_profile)"
+PREFIX_DIR="$(shrincs_libote_silent_prefix)"
+
+case "${PROFILE}" in
+  mr_kyber)
+    BASE_OT_FLAGS=(
+      -DENABLE_MR=OFF
+      -DENABLE_MR_KYBER=ON
+      -DENABLE_SODIUM=OFF
+      -DFETCH_SODIUM=OFF
+      -DENABLE_RELIC=OFF
+      -DFETCH_RELIC=OFF
+    )
+    ;;
+  mr)
+    BASE_OT_FLAGS=(
+      -DENABLE_MR=ON
+      -DENABLE_MR_KYBER=OFF
+      -DENABLE_SODIUM=ON
+      -DFETCH_SODIUM=ON
+      -DENABLE_RELIC=OFF
+      -DFETCH_RELIC=OFF
+      -DENABLE_SSE=OFF
+      -DENABLE_AVX=OFF
+      -DENABLE_AVX2=OFF
+      -DENABLE_AVX512=OFF
+      -DENABLE_BMI2=OFF
+      -DENABLE_PORTABLE_AES=ON
+      -DENABLE_ARM_AES=OFF
+    )
+    ;;
+esac
+
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" ]]; then
   echo "Missing local libOTe source. Run tools/fetch-mpc-sources.sh first." >&2
   exit 1
@@ -276,10 +309,10 @@ patch_get_coproto_cmake('cryptoTools/thirdparty/getCoproto.cmake')
 patch_coproto_cmakelists('out/coproto/CMakeLists.txt')
 PY
 
-rm -rf "${ROOT_DIR}/.deps/libote-silent"
+rm -rf "${PREFIX_DIR}"
 rm -rf out/build/linux out/install/linux
 
-python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent" \
+python3 build.py --par="${PARALLEL}" --install="${PREFIX_DIR}" \
   -DLIBOTE_BUILD_TESTS=OFF \
   -DLIBOTE_BUILD_FRONTEND=OFF \
   -DCRYPTOTOOLS_BUILD_TESTS=OFF \
@@ -288,9 +321,8 @@ python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent"
   -DCOPROTO_BUILD_FRONTEND=OFF \
   -DMACORO_TESTS=OFF \
   -DENABLE_PIC=OFF \
-  -DENABLE_BOOST=OFF \
-  -DENABLE_OPENSSL=OFF \
-  -DENABLE_MR_KYBER=ON \
+  -DENABLE_BOOST=ON \
+  -DENABLE_OPENSSL=ON \
   -DENABLE_KOS=ON \
   -DENABLE_SILENTOT=ON \
   -DENABLE_IKNP=OFF \
@@ -303,15 +335,15 @@ python3 build.py --par="${PARALLEL}" --install="${ROOT_DIR}/.deps/libote-silent"
   -DENABLE_REGULAR_DPF=OFF \
   -DENABLE_TERNARY_DPF=OFF \
   -DENABLE_SPARSE_DPF=OFF \
-  -DFETCH_SODIUM=OFF \
-  -DFETCH_RELIC=OFF \
-  -DFETCH_BOOST=OFF
+  -DFETCH_BOOST=ON \
+  "${BASE_OT_FLAGS[@]}"
 
-test -f "${ROOT_DIR}/.deps/libote-silent/lib64/liblibOTe.a"
-test -f "${ROOT_DIR}/.deps/libote-silent/lib64/cmake/libOTe/libOTeConfig.cmake"
+test -f "${PREFIX_DIR}/lib64/liblibOTe.a"
+test -f "${PREFIX_DIR}/lib64/cmake/libOTe/libOTeConfig.cmake"
 
-mkdir -p "${ROOT_DIR}/.deps/libote-silent/lib/cmake"
-ln -sfn ../../lib64/cmake/coproto "${ROOT_DIR}/.deps/libote-silent/lib/cmake/coproto"
-ln -sfn ../../lib64/cmake/cryptoTools "${ROOT_DIR}/.deps/libote-silent/lib/cmake/cryptoTools"
-ln -sfn ../../lib64/cmake/libOTe "${ROOT_DIR}/.deps/libote-silent/lib/cmake/libOTe"
-ln -sfn ../../lib64/cmake/macoro "${ROOT_DIR}/.deps/libote-silent/lib/cmake/macoro"
+mkdir -p "${PREFIX_DIR}/lib/cmake"
+ln -sfn ../../lib64/cmake/coproto "${PREFIX_DIR}/lib/cmake/coproto"
+ln -sfn ../../lib64/cmake/cryptoTools "${PREFIX_DIR}/lib/cmake/cryptoTools"
+ln -sfn ../../lib64/cmake/libOTe "${PREFIX_DIR}/lib/cmake/libOTe"
+ln -sfn ../../lib64/cmake/macoro "${PREFIX_DIR}/lib/cmake/macoro"
+printf '%s\n' "${PROFILE}" > "${PREFIX_DIR}/.shrincs-base-ot-profile"

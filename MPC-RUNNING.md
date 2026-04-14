@@ -43,6 +43,27 @@ export SHRINCS_PARAMSET=B
 Use the same selector across tests, smokes, setup, signing, and benches.
 The wrappers rebuild the matching parameter-set binary automatically.
 
+## Base-OT Profile Selector
+
+The libOTe wrappers also accept a base-OT profile selector:
+
+```bash
+export SHRINCS_LIBOTE_BASE_OT_PROFILE=mr_kyber
+export SHRINCS_LIBOTE_BASE_OT_PROFILE=mr
+```
+
+Default behavior:
+
+- on `x86_64` / `amd64`, the default is `mr_kyber`;
+- on other architectures, the default is the portable `mr` profile.
+
+Use `mr` when you need one flake-based workflow that builds on both supported
+Linux architectures. The portable `mr` profile disables the x86 SIMD-dependent
+libOTe / cryptoTools configuration and installs into profile-suffixed prefixes:
+
+- `.deps/libote-silent-mr`
+- `.deps/libote-mr`
+
 ## First-Time Setup
 
 From the repo root, inside `nix develop`:
@@ -55,7 +76,8 @@ From the repo root, inside `nix develop`:
 This produces:
 
 - pinned sources in `.sources/libOTe` and `.sources/liboqs`;
-- the local silent libOTe install in `.deps/libote-silent`.
+- the local silent libOTe install in `.deps/libote-silent` or
+  `.deps/libote-silent-mr`, depending on the active base-OT profile.
 
 ## Preferred Commands
 
@@ -64,9 +86,12 @@ These wrappers rebuild the needed binary in `Release` and then run it:
 - `./tools/prf-gmw-smoke.sh`
 - `./tools/stateful-leaf-gmw-smoke.sh`
 - `./tools/mpc-simulator-libote.sh`
+- `./tools/mpc-simulator-libote-network.sh`
 - `./tools/mpc-simulator-libote-smoke.sh`
 - `./tools/mpc-simulator-libote-faults.sh`
 - `./tools/mpc-libote-bench.sh`
+- `./tools/mpc-libote-tls-certs.sh`
+- `./tools/mpc-libote-triple-worker.sh`
 - `./tools/run-tests.sh`
 
 Examples:
@@ -80,6 +105,64 @@ Examples:
 SHRINCS_PARAMSET=B ./tools/prf-gmw-smoke.sh prf-smoke
 SHRINCS_PARAMSET=B ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim-b
 ```
+
+## Real-Network Stateful Runtime
+
+The supported real-network slice is the stateful libOTe-backed simulator path
+with the Beaver-triple role moved to a separate TLS-backed worker process.
+
+This is:
+
+- a real two-process transport over two machines;
+- authenticated with mutual TLS and explicit pinned peer certificates;
+- still under the current simulator / secure-kernel seam, not yet a fully split
+  standalone two-party runtime for the whole protocol.
+
+Generate pinned certificates:
+
+```bash
+./tools/mpc-libote-tls-certs.sh /tmp/mpc-libote-certs
+```
+
+Start a worker:
+
+```bash
+./tools/mpc-libote-triple-worker.sh serve \
+  0.0.0.0:4446 \
+  /tmp/mpc-libote-certs/worker.crt \
+  /tmp/mpc-libote-certs/worker.key \
+  /tmp/mpc-libote-certs/coordinator.crt
+```
+
+Run the coordinator against that worker:
+
+```bash
+./tools/mpc-simulator-libote-network.sh \
+  127.0.0.1:4446 \
+  /tmp/mpc-libote-certs/coordinator.crt \
+  /tmp/mpc-libote-certs/coordinator.key \
+  /tmp/mpc-libote-certs/worker.crt \
+  setup /tmp/mpc-network-stateful stateful_only
+```
+
+The network wrapper is a thin layer over `mpc-simulator-libote.sh`; after the
+environment is set, the CLI is unchanged.
+
+You can pass a comma-separated address list to
+`SHRINCS_LIBOTE_REMOTE_ADDR` or the network wrapper's first argument to shard
+coordinator threads across multiple worker processes.
+
+The TLS-backed worker transport also accepts:
+
+```bash
+export SHRINCS_LIBOTE_TLS_IO_THREADS=16
+```
+
+Unset means:
+
+- use `std::thread::hardware_concurrency()` for the dedicated TLS Asio runtime;
+- keep the runtime local to this transport path instead of sharing
+  `coproto::global_io_context()`.
 
 ## Manual Build Outputs
 

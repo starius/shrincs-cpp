@@ -4,6 +4,56 @@ set -euo pipefail
 TOOLS_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT_DIR="$(cd "${TOOLS_DIR}/.." && pwd)"
 
+shrincs_libote_base_ot_profile() {
+  local raw="${SHRINCS_LIBOTE_BASE_OT_PROFILE:-}"
+  local lower
+
+  if [[ -z "${raw}" ]]; then
+    case "$(uname -m)" in
+      x86_64|amd64)
+        raw="mr_kyber"
+        ;;
+      *)
+        raw="mr"
+        ;;
+    esac
+  fi
+
+  lower="$(printf '%s' "${raw}" | tr '[:upper:]' '[:lower:]')"
+  case "${lower}" in
+    mr_kyber|mr)
+      printf '%s\n' "${lower}"
+      ;;
+    *)
+      echo "SHRINCS_LIBOTE_BASE_OT_PROFILE must be 'mr_kyber' or 'mr'." >&2
+      exit 1
+      ;;
+  esac
+}
+
+shrincs_libote_profile_suffix() {
+  case "$(shrincs_libote_base_ot_profile)" in
+    mr_kyber)
+      printf '\n'
+      ;;
+    *)
+      printf -- '-%s\n' "$(shrincs_libote_base_ot_profile)"
+      ;;
+  esac
+}
+
+shrincs_libote_silent_prefix() {
+  printf '%s/.deps/libote-silent%s\n' \
+    "${ROOT_DIR}" \
+    "$(shrincs_libote_profile_suffix)"
+}
+
+shrincs_libote_prefix() {
+  printf '%s/.deps/libote%s\n' \
+    "${ROOT_DIR}" \
+    "$(shrincs_libote_profile_suffix)"
+}
+
 shrincs_paramset() {
   local raw="${SHRINCS_PARAMSET:-L}"
   local upper
@@ -75,8 +125,11 @@ prefix_has_cmake_config() {
 ensure_libote_silent() {
   require_nix_develop
 
-  if ! prefix_has_archive "${ROOT_DIR}/.deps/libote-silent" "liblibOTe.a" ||
-     ! prefix_has_cmake_config "${ROOT_DIR}/.deps/libote-silent" "libOTe"; then
+  local prefix
+  prefix="$(shrincs_libote_silent_prefix)"
+
+  if ! prefix_has_archive "${prefix}" "liblibOTe.a" ||
+     ! prefix_has_cmake_config "${prefix}" "libOTe"; then
     "${ROOT_DIR}/tools/bootstrap-libote-silent.sh"
   fi
 }
@@ -84,7 +137,10 @@ ensure_libote_silent() {
 ensure_libote() {
   require_nix_develop
 
-  if ! prefix_has_archive "${ROOT_DIR}/.deps/libote" "liblibOTe.a"; then
+  local prefix
+  prefix="$(shrincs_libote_prefix)"
+
+  if ! prefix_has_archive "${prefix}" "liblibOTe.a"; then
     "${ROOT_DIR}/tools/bootstrap-mpc.sh"
   fi
 }

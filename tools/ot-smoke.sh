@@ -9,6 +9,6 @@ ensure_libote
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_ot_smoke" \
   "${ROOT_DIR}/.build/mpc_ot_smoke" \
-  "${ROOT_DIR}/.deps/libote"
+  "$(shrincs_libote_prefix)"
 
 exec "${ROOT_DIR}/.build/mpc_ot_smoke/mpc_ot_smoke"

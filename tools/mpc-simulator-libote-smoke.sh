@@ -13,7 +13,7 @@ BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_simulator_
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_simulator_libote" \
   "${ROOT_DIR}/.build/mpc_simulator_libote" \
-  "${ROOT_DIR}/.deps/libote-silent"
+  "$(shrincs_libote_silent_prefix)"
 
 BIN="${BUILD_DIR}/mpc_simulator_libote"
 

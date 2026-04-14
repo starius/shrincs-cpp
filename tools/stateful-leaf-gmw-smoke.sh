@@ -10,6 +10,6 @@ BUILD_DIR="$(shrincs_paramset_cmake_build_dir "${ROOT_DIR}/.build/mpc_stateful_l
 rebuild_release_tool \
   "${ROOT_DIR}/tools/mpc_stateful_leaf_gmw" \
   "${ROOT_DIR}/.build/mpc_stateful_leaf_gmw" \
-  "${ROOT_DIR}/.deps/libote-silent"
+  "$(shrincs_libote_silent_prefix)"
 
 exec "${BUILD_DIR}/mpc_stateful_leaf_gmw" "$@"

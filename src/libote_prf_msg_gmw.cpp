@@ -2,6 +2,7 @@
 
 #include <stdexcept>
 
+#include "mpc/libote_remote_triples.h"
 #include "mpc/libote_stateful_leaf_gmw.h"
 #include "mpc/progress.h"
 #include "mpc/prf_msg_layout.h"
@@ -194,19 +195,25 @@ namespace
         public:
             explicit ReusableSilentTripleGenerator(std::size_t triple_count)
                 : m_triple_count(triple_count),
-                  m_prng0(random_prng_seed()),
-                  m_prng1(random_prng_seed())
+                  m_remote(MPC::libote_remote_triple_worker_configured()),
+                  m_prng0(random_prng_seed())
             {
-                m_triples[0].init(
+                m_triple0.init(
                     0,
                     triple_count,
                     SilentSecType::Malicious,
                     SilentOtTriple::Type::Triple);
-                m_triples[1].init(
-                    1,
-                    triple_count,
-                    SilentSecType::Malicious,
-                    SilentOtTriple::Type::Triple);
+
+                if (!m_remote)
+                {
+                    m_peer_prng = std::make_unique<PRNG>(random_prng_seed());
+                    m_triple1 = std::make_unique<SilentOtTriple>();
+                    m_triple1->init(
+                        1,
+                        triple_count,
+                        SilentSecType::Malicious,
+                        SilentOtTriple::Type::Triple);
+                }
             }
 
             std::size_t triple_count() const
@@ -218,40 +225,69 @@ namespace
             {
                 TripleGenerationResult result;
 
-                const auto base_ot_start = std::chrono::steady_clock::now();
-                auto base_socket = coproto::LocalAsyncSocket::makePair();
-                run_pair(
-                    m_triples[0].genBaseOts(
-                        m_prng0,
-                        base_socket[0],
-                        SilentBaseType::BaseExtend),
-                    m_triples[1].genBaseOts(
-                        m_prng1,
-                        base_socket[1],
-                        SilentBaseType::BaseExtend));
-                const auto base_ot_end = std::chrono::steady_clock::now();
-                result.base_ot_network_bytes = static_cast<std::size_t>(
-                    base_socket[0].bytesSent() + base_socket[1].bytesSent());
-                result.base_ot_ms = std::chrono::duration_cast<std::chrono::milliseconds>(
-                    base_ot_end - base_ot_start).count();
-
                 const std::size_t blocks = (m_triple_count + 127) / 128;
                 std::vector<block> a0(blocks), b0(blocks), c0(blocks);
                 std::vector<block> a1(blocks), b1(blocks), c1(blocks);
+                if (m_remote)
+                {
+                    const auto remote =
+                        MPC::libote_remote_generate_triple_blocks(
+                            MPC::libote_remote_triple_worker_config_from_env(),
+                            m_triple_count,
+                            m_triple0,
+                            m_prng0,
+                            a0,
+                            b0,
+                            c0,
+                            &result.base_ot_ms,
+                            &result.triple_ot_expand_ms);
+                    a1 = remote.a_blocks;
+                    b1 = remote.b_blocks;
+                    c1 = remote.c_blocks;
+                    result.base_ot_network_bytes =
+                        remote.remote_base_ot_network_bytes;
+                    result.triple_ot_network_bytes =
+                        remote.remote_triple_ot_network_bytes;
+                }
+                else
+                {
+                    const auto base_ot_start = std::chrono::steady_clock::now();
+                    auto base_socket = coproto::LocalAsyncSocket::makePair();
+                    run_pair(
+                        m_triple0.genBaseOts(
+                            m_prng0,
+                            base_socket[0],
+                            SilentBaseType::BaseExtend),
+                        m_triple1->genBaseOts(
+                            *m_peer_prng,
+                            base_socket[1],
+                            SilentBaseType::BaseExtend));
+                    const auto base_ot_end = std::chrono::steady_clock::now();
+                    result.base_ot_network_bytes = static_cast<std::size_t>(
+                        base_socket[0].bytesSent() + base_socket[1].bytesSent());
+                    result.base_ot_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            base_ot_end - base_ot_start).count();
 
-                const auto triple_expand_start = std::chrono::steady_clock::now();
-                auto socket = coproto::LocalAsyncSocket::makePair();
-                run_pair(
-                    m_triples[0].expand(a0, b0, c0, m_prng0, socket[0]),
-                    m_triples[1].expand(a1, b1, c1, m_prng1, socket[1]));
-                const auto triple_expand_end = std::chrono::steady_clock::now();
-                result.triple_ot_network_bytes = static_cast<std::size_t>(
-                    socket[0].bytesSent() + socket[1].bytesSent());
+                    const auto triple_expand_start = std::chrono::steady_clock::now();
+                    auto socket = coproto::LocalAsyncSocket::makePair();
+                    run_pair(
+                        m_triple0.expand(a0, b0, c0, m_prng0, socket[0]),
+                        m_triple1->expand(
+                            a1,
+                            b1,
+                            c1,
+                            *m_peer_prng,
+                            socket[1]));
+                    const auto triple_expand_end = std::chrono::steady_clock::now();
+                    result.triple_ot_network_bytes = static_cast<std::size_t>(
+                        socket[0].bytesSent() + socket[1].bytesSent());
+                    result.triple_ot_expand_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            triple_expand_end - triple_expand_start).count();
+                }
                 result.total_network_bytes =
                     result.base_ot_network_bytes + result.triple_ot_network_bytes;
-                result.triple_ot_expand_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        triple_expand_end - triple_expand_start).count();
 
                 const auto materialize_start = std::chrono::steady_clock::now();
                 result.triples.resize(m_triple_count);
@@ -293,9 +329,11 @@ namespace
 
         private:
             std::size_t m_triple_count;
-            std::array<SilentOtTriple, 2> m_triples;
+            bool m_remote;
+            SilentOtTriple m_triple0;
+            std::unique_ptr<SilentOtTriple> m_triple1;
             PRNG m_prng0;
-            PRNG m_prng1;
+            std::unique_ptr<PRNG> m_peer_prng;
     };
 
     ReusableSilentTripleGenerator& reusable_triple_generator(std::size_t triple_count)

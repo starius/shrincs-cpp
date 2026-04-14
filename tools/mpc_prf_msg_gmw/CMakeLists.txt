@@ -7,7 +7,7 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(libOTe REQUIRED)
-find_package(OpenSSL REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
 
 set(SHRINCS_PARAMSET "L" CACHE STRING "SHRINCS parameter set (L or B)")
 set_property(CACHE SHRINCS_PARAMSET PROPERTY STRINGS L B)
@@ -37,4 +37,10 @@ target_include_directories(
   PRIVATE
     ../../include
 )
-target_link_libraries(mpc_prf_msg_gmw PRIVATE oc::libOTe OpenSSL::Crypto)
+target_link_libraries(
+  mpc_prf_msg_gmw
+  PRIVATE
+    oc::libOTe
+    OpenSSL::SSL
+    OpenSSL::Crypto
+)
