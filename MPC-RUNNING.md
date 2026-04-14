@@ -204,6 +204,22 @@ including:
 - `xmss_layer0_*`
 - `xmss_layer1_*`
 
+In particular, the corrected signer exposes:
+
+- `xmss_layer0_subtree_build_ms`
+- `xmss_layer1_subtree_build_ms`
+
+for the honest lower-subtree rebuild cost inside each XMSS layer.
+
+At current parameters, full-range corrected `sign-stateless` is a slow fallback
+run measured in tens of minutes, and `xmss_layer0_subtree_build_ms` dominates
+that time.
+
+An interrupted `sign-stateless` run leaves a reserved stateless session in the
+directory's `party*.stateless.log` files. Later stateless signs against that
+same directory will be rejected until those stateless logs are reset or a fresh
+copy of the setup directory is used.
+
 Verify:
 
 ```bash

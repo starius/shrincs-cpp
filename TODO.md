@@ -899,18 +899,36 @@ Reason:
 
 Follow-up:
 
-- completed on 2026-04-13:
-  - reduced `full` `sign-stateless` now verifies through the backend-owned
-    stateless kernels with:
-    - `stateless_sign_total_ms=20477`
-    - `fors_auth_build_ms=0`
-    - `xmss_ht_ms=19122`
-  - unreduced `full` setup/sign/verify now also pass with:
-    - `setup_total_ms=2998797`
-    - `stateless_sign_total_ms=20939`
-    - `fors_auth_build_ms=0`;
+- completed in two stages on 2026-04-13:
+  - first, backend-owned `full` stateless signing landed with a fast lower-XMSS
+    shortcut;
+  - then that shortcut was rejected and replaced with honest lower-subtree
+    reconstruction at sign time.
+- current corrected reference points are:
+  - reduced `full` setup with
+    `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1`,
+    `SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1`,
+    `SHRINCS_LIBOTE_SETUP_THREADS=16`:
+    - `setup_total_ms=17770`
+  - corrected backend-owned stateless sign on a clean unreduced `full` setup
+    with `SHRINCS_LIBOTE_SETUP_THREADS=16`:
+    - `stateless_sign_total_ms=2833455`
+    - `xmss_ht_ms=2832781`
+    - `xmss_layer0_subtree_build_ms=2815247`
+    - `valid=true`
+  - unreduced `full` setup with `SHRINCS_LIBOTE_SETUP_THREADS=16`:
+    - `stateful_wots_ms=147123`
+    - `top_stateless_wots_ms=2851385`
+    - `setup_total_ms=2998518`;
+- the setup-range env knobs affect setup only, not the active stateless sign
+  path, but the corrected sign figure above is now also measured on an
+  unreduced `full` setup;
+- interrupted stateless-sign runs leave a reserved session in
+  `party*.stateless.log`, so repeat measurements need either a clean consume /
+  burn path or a fresh copy of the setup directory;
 - the next branch is no longer correctness conversion, but measurement
-  packaging and deciding whether performance work comes before CI.
+  packaging and deciding whether this fallback cost needs optimization before
+  CI.
 
 ### 41. Use signature-shaped share-derived auth material for stateless signing
 
@@ -933,10 +951,11 @@ Reason:
 
 Follow-up:
 
-- remove the lower-XMSS shortcut from the active `full` signer;
-- rebuild lower stateless XMSS subtrees honestly at sign time;
-- then remeasure the corrected `full` sign path before making more timing
-  claims.
+- completed on 2026-04-13:
+  - the lower-XMSS shortcut is removed from the active `full` signer;
+  - lower stateless XMSS subtrees are now rebuilt honestly at sign time;
+  - the corrected stateless sign figure is now about `2833455 ms`, not the old
+    seconds-scale number.
 
 ### 42. Treat stateless sign as two selected-leaf XMSS kernels, not a FORS-heavy path
 
@@ -965,10 +984,18 @@ Reason:
 
 Follow-up:
 
-- after the lower-XMSS fix lands, rerun the stateless sign breakdown from
-  scratch;
-- only then decide whether sign-time optimization should target selected-leaf
-  kernels, honest lower-tree construction, or both.
+- completed on 2026-04-13:
+  - after the lower-XMSS fix, the dominant sign cost is now the honest lower
+    subtree build, not the two selected-leaf kernels;
+  - the corrected unreduced `full` sign run measured:
+    - `xmss_layer0_subtree_build_ms=2815247`
+    - `xmss_layer0_leaf_kernel_ms=8734`
+    - `xmss_layer1_leaf_kernel_ms=8596`
+    - `fors_grind_ms=673`.
+- follow-up:
+  - if sign-time optimization matters before CI, target lower-subtree
+    construction first;
+  - keep `top_stateless_wots_ms` as the setup-side optimization target.
 
 ## High-Priority Correctness Bugs
 
@@ -976,8 +1003,9 @@ Follow-up:
 
 Status:
 
-- high priority;
-- blocks any security-valid claim for fast `full` stateless signing.
+- fixed on 2026-04-13;
+- kept here as a historical blocker because it invalidated the earlier fast
+  `full` stateless-sign claim.
 
 Problem:
 
@@ -995,7 +1023,7 @@ Required fix:
 - keep the public-coin `public_prf` grind outside MPC;
 - remeasure `full` only after the corrected signer is in place.
 
-Implementation plan:
+Resolution:
 
 1. keep the current top-layer behavior:
    - setup still builds and persists the top stateless tree;
@@ -1010,23 +1038,27 @@ Implementation plan:
      kernel boundary.
 3. add regression coverage:
    - for the same lower `(layer, tree_addr)`, two different lower `leaf_idx`
-     values must reconstruct the same XMSS root.
-4. rerun reduced and unreduced `full` measurements only after that corrected
-   path is green.
+     values now reconstruct the same XMSS root.
+4. rerun measurements on the corrected path.
+
+Validation:
+
+- remote focused tests passed:
+  - `MPCKernelTest.CleartextLowerStatelessXmssRootIsStableAcrossLeafIndices`
+  - `MPCSimulatorTest.FullSetupAndStatelessSignProduceStandardSignatures`;
+- corrected reduced `full` libOTe sign/verify passed with `valid=true`;
+- corrected unreduced `full` setup/sign/verify passed with `valid=true`;
+- unreduced `full` setup completed with the expected full-range timings.
 
 ## Next Implementation Steps
 
-1. Replace the lower-XMSS share-derived auth-path shortcut with honest lower
-   tree construction at stateless sign time.
-2. Add regression coverage that a reused upper-layer WOTS leaf signs one fixed
-   lower-tree root, not a per-signature value.
-3. Rebuild the dedicated stateless benchmark path for corrected `full`
+1. Add a dedicated stateless benchmark path for corrected `full`
    measurements.
-4. Add repeatable reduced and unreduced `full` timing runs, then include
-   multi-host and per-party-memory reporting if we still need stronger PoC
-   numbers.
-5. Only after the corrected measurements are stable, decide whether
-   optimization work or CI comes next.
+2. Decide whether the corrected fallback numbers are already enough for the
+   PoC story or whether `top_stateless_wots_ms` / lower-subtree construction
+   need another pass before CI.
+3. If stronger performance claims matter, add multi-host and per-party-memory
+   reporting alongside those corrected setup/sign numbers.
 
 ## Scheme Idea Backlog
 

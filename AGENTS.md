@@ -12,10 +12,11 @@
 
 - `stateful_only` remains the stable fast baseline.
 - `full` setup has real MPC coverage for the current setup kernels.
-- `full` stateless signing has a high-priority correctness blocker recorded in
-  [TODO.md](./TODO.md): the current lower-XMSS auth shortcut is not tied to a
-  fixed subtree root, so the fast `full` stateless sign measurements are not
-  yet security-valid.
+- `full` stateless signing now rebuilds the lower XMSS subtree honestly at sign
+  time, so the earlier fast seconds-scale sign numbers are obsolete.
+- the corrected `full` stateless signer is a slow but security-valid fallback
+  in the tens-of-minutes range; use [TODO.md](./TODO.md) for the current
+  corrected setup/sign timings and the remaining optimization-vs-CI decision.
 
 ## Local Tooling
 
