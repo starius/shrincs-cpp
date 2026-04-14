@@ -1328,8 +1328,11 @@ Idea:
 
 - keep the `SHRINCS_B` stateful branch, but precompute only the first `Q_cap`
   stateful WOTS slots;
+- make `Q_cap` a user-selectable setup parameter that is persisted in the
+  setup metadata;
 - fill the remaining tail with deterministic public placeholder leaves;
-- publish the resulting root and refuse `q > Q_cap`.
+- publish the resulting root and refuse `q > Q_cap`;
+- keep verifier compatibility unchanged for the actually issued signatures.
 
 Why it is interesting:
 

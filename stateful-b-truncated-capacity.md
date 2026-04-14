@@ -23,6 +23,11 @@ solution for `full` `SHRINCS_B`.
 
 Define a new setup cap `Q_cap` with `1 <= Q_cap <= HSF + 1`.
 
+`Q_cap` should be a user-selectable setup parameter, not a fixed hardcoded
+variant. Different operators may prefer different setup-time versus signature-
+budget tradeoffs, so setup should accept an explicit requested cap and persist
+it in the saved state.
+
 For `SHRINCS_B`, `HSF + 1 = 159`, so the current full stateful branch offers
 159 stateful signatures.
 
@@ -39,16 +44,27 @@ Under the truncated-capacity variant:
 
 The setup/sign API shape does not need to change much. The signer already
 tracks the next `q`, so the only extra rule is that setup must carry an
-explicit maximum valid stateful index.
+explicit maximum valid stateful index. In practice this means:
+
+- setup takes `Q_cap` as an input;
+- persisted state records `Q_cap`;
+- sign enforces the recorded cap;
+- inspect / benchmark output should report the recorded cap.
 
 ## Compatibility And Security
 
 ### What stays the same
 
+- verifier compatibility must stay intact;
 - verifier format stays the same;
 - stateful signature size stays the same;
 - public key size stays the same;
 - signatures for `q <= Q_cap` verify the normal way against the published root.
+
+So the intended design is:
+
+- the verifier does not need a new mode bit or a new signature format;
+- only setup metadata and signer-side policy change.
 
 ### What changes
 
@@ -65,6 +81,7 @@ domain-separated function of `(pk_seed, q)`.
 The important invariant is not "prove this value is outside the image of the
 leaf hash." That is hard to state cleanly here. The important invariant is:
 
+- verifier-visible objects remain standard for the actually issued signatures;
 - setup records `Q_cap`;
 - signing refuses `q > Q_cap`;
 - no secret-side WOTS material exists for the tail.
@@ -179,7 +196,15 @@ Recommended implementation shape:
 2. compute real stateful WOTS material only for `q <= max_stateful_q`;
 3. fill the tail with deterministic public placeholder leaves;
 4. make stateful signing reject `q > max_stateful_q`;
-5. benchmark `Q_cap = 1, 4, 8, 16, 32`.
+5. benchmark `Q_cap = 1, 4, 8, 16, 32`;
+6. in any published timing table, include the chosen `Q_cap` explicitly.
+
+For the first reported reference point, use:
+
+- `Q_cap = 16`
+
+so the numbers are easy to compare with the current 16-core baseline and the
+parallelism story stays obvious.
 
 This looks like a strong PoC tradeoff if the real goal is:
 
