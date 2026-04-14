@@ -8,3 +8,5 @@ parse/
 .deps/
 main/
 mpc-wip-stateless
+
+*.swp
