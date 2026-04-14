@@ -986,7 +986,7 @@ namespace
                         idx,
                         false,
                         rhs_start_shares.data());
-                    auto leaf_result = MPC::libote_secure_wots_leaf_chain_cache_gmw(
+                    auto endpoints = MPC::libote_secure_wots_leaf_endpoints_gmw(
                         lhs_start_shares.data(),
                         rhs_start_shares.data(),
                         combined.pk_seed.data(),
@@ -994,7 +994,7 @@ namespace
                         false,
                         nullptr);
                     const auto leaf = MPC::derive_top_stateless_leaf_from_endpoints(
-                        leaf_result.endpoints.data(),
+                        endpoints.data(),
                         combined.pk_seed.data(),
                         idx);
 
@@ -1267,8 +1267,9 @@ namespace
                         tree_addr,
                         idx,
                         rhs_start_shares.data());
-                    auto leaf_result =
-                        MPC::libote_secure_stateless_tree_leaf_chain_cache_gmw(
+
+                    auto endpoints =
+                        MPC::libote_secure_stateless_tree_leaf_endpoints_gmw(
                             lhs_start_shares.data(),
                             rhs_start_shares.data(),
                             pk_seed,
@@ -1277,7 +1278,7 @@ namespace
                             idx,
                             nullptr);
                     const auto leaf = MPC::derive_stateless_xmss_leaf_from_endpoints(
-                        leaf_result.endpoints.data(),
+                        endpoints.data(),
                         pk_seed,
                         layer,
                         tree_addr,
