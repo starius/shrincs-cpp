@@ -876,18 +876,31 @@ namespace
                 const MPC::DealerlessSecretShares& lhs,
                 const MPC::DealerlessSecretShares& rhs,
                 std::vector<unsigned char>& share0,
-                std::vector<unsigned char>& share1) override
+                std::vector<unsigned char>& share1,
+                uint32_t max_stateful_q) override
             {
                 const auto combined = combine_dealerless_secret_shares(lhs, rhs);
-                const uint32_t q_range = configured_stateful_leaf_q_range();
-                const bool hybrid_range = q_range < (HSF + 1);
+                if (max_stateful_q < 1 || max_stateful_q > HSF + 1)
+                {
+                    throw std::runtime_error("max_stateful_q must be in [1, HSF + 1]");
+                }
+
+                const uint32_t q_range = std::min(
+                    configured_stateful_leaf_q_range(),
+                    max_stateful_q);
+                const bool hybrid_range = q_range < max_stateful_q;
                 const uint32_t setup_threads = configured_setup_parallelism();
                 const auto stage_start = std::chrono::steady_clock::now();
 
                 MPC::StatefulSetupPublicMaterial public_material;
                 if (hybrid_range)
                 {
-                    public_material = m_cleartext.secure_wots_chain_batch(lhs, rhs, share0, share1);
+                    public_material = m_cleartext.secure_wots_chain_batch(
+                        lhs,
+                        rhs,
+                        share0,
+                        share1,
+                        max_stateful_q);
                 }
                 else
                 {
@@ -898,6 +911,7 @@ namespace
                 MPC::log_setup_stage_start(
                     "stateful_wots_leaf_batches",
                     "range=" + std::to_string(q_range) +
+                        " cap=" + std::to_string(max_stateful_q) +
                         " threads=" + std::to_string(setup_threads));
                 MPC::ThrottledStageProgress progress("stateful_wots_leaf_batches", q_range, "q");
                 parallel_indexed(q_range, [&](uint32_t index) {

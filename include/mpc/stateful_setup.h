@@ -41,12 +41,14 @@ namespace MPC
     StatefulSetupPublicMaterial derive_stateful_setup_public_material(
         const unsigned char* sk_seed,
         const unsigned char* pk_seed,
-        std::vector<unsigned char>* stateful_chain_cache_out = nullptr);
+        std::vector<unsigned char>* stateful_chain_cache_out = nullptr,
+        uint32_t max_stateful_q = HSF + 1);
     StatefulSetupPublicMaterial derive_stateful_setup_public_material_from_share_seeds(
         const unsigned char* lhs_wots_start_share_seed,
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed,
-        std::vector<unsigned char>* stateful_chain_cache_out = nullptr);
+        std::vector<unsigned char>* stateful_chain_cache_out = nullptr,
+        uint32_t max_stateful_q = HSF + 1);
     std::array<unsigned char, N> derive_stateless_xmss_leaf_from_endpoints(
         const unsigned char* endpoints,
         const unsigned char* pk_seed,
@@ -86,12 +88,17 @@ namespace MPC
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const std::vector<unsigned char>& top_stateless_leaves,
-        const unsigned char* pk_seed);
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q = HSF + 1);
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const unsigned char* sl,
-        const unsigned char* pk_seed);
-    StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed);
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q = HSF + 1);
+    StatefulSetupArtifacts derive_stateful_setup_artifacts(
+        const unsigned char* sk_seed,
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q = HSF + 1);
 }
 
 #endif

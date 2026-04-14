@@ -129,7 +129,8 @@ The wrapper scripts above are the preferred path.
 `mpc_simulator_libote` supports:
 
 ```bash
-mpc_simulator_libote setup <directory> [stateful_only|full]
+mpc_simulator_libote setup <directory> [stateful_only|full] [max_stateful_q]
+mpc_simulator_libote setup <directory> [max_stateful_q]
 mpc_simulator_libote inspect <directory>
 mpc_simulator_libote sign <directory> <sid> <message-hex>
 mpc_simulator_libote sign-stateless <directory> <sid> <message-hex>
@@ -138,6 +139,16 @@ mpc_simulator_libote wrong-share-burn <directory> <sid> <message-hex>
 ```
 
 The `setup` mode defaults to `stateful_only`.
+
+`max_stateful_q` is optional and defaults to `HSF + 1`. When provided, setup
+persists it, `inspect` reports it, and stateful signing refuses
+`q > max_stateful_q`.
+
+Example:
+
+```bash
+./tools/mpc-simulator-libote.sh setup /tmp/mpc-sim-b stateful_only 16
+```
 
 ## Useful Environment Knobs
 

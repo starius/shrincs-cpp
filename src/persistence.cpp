@@ -1,5 +1,6 @@
 #include "mpc/persistence.h"
 
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -201,6 +202,7 @@ namespace MPC
         write_exact_file(dir / "party1.bin", party1.data(), party1.size());
         write_exact_file(dir / "public.bin", public_data.data(), public_data.size());
         write_text_file(dir / "mode.txt", local_simulator_mode_name(setup.mode) + "\n");
+        write_text_file(dir / "max_stateful_q.txt", std::to_string(setup.max_stateful_q) + "\n");
         touch_empty_file(dir / "party0.log");
         touch_empty_file(dir / "party1.log");
         touch_empty_file(dir / "party0.stateless.log");
@@ -223,9 +225,26 @@ namespace MPC
         auto party1 = read_exact_file(dir / "party1.bin", PARTY_FILE_SIZE);
         auto public_data = read_exact_file(dir / "public.bin", PUBLIC_FILE_SIZE);
         auto mode = parse_local_simulator_mode(read_text_file(dir / "mode.txt"));
+        const auto max_stateful_q_path = dir / "max_stateful_q.txt";
 
         LocalSimulatorSetup setup;
         setup.mode = mode;
+        if (std::filesystem::exists(max_stateful_q_path))
+        {
+            const auto raw = read_text_file(max_stateful_q_path);
+            char* end = nullptr;
+            const unsigned long parsed = std::strtoul(raw.c_str(), &end, 10);
+            while (end != nullptr && (*end == '\n' || *end == '\r' || *end == ' ' || *end == '\t'))
+            {
+                ++end;
+            }
+            if (end == raw.c_str() || (end != nullptr && *end != '\0') || parsed < 1 ||
+                parsed > static_cast<unsigned long>(HSF + 1))
+            {
+                throw std::runtime_error("Invalid max_stateful_q.txt");
+            }
+            setup.max_stateful_q = static_cast<uint32_t>(parsed);
+        }
         setup.party0.state_log_path = (dir / "party0.log").string();
         setup.party0.stateless_log_path = (dir / "party0.stateless.log").string();
         setup.party1.state_log_path = (dir / "party1.log").string();
@@ -312,6 +331,7 @@ namespace MPC
         std::ostringstream out;
         out << "directory=" << directory << "\n";
         out << "mode=" << local_simulator_mode_name(setup.mode) << "\n";
+        out << "max_stateful_q=" << setup.max_stateful_q << "\n";
         out << "key_id=" << setup.key_id << "\n";
         out << "pk_seed=" << bytes_to_hex(setup.public_artifacts.pk.seed.data(), setup.public_artifacts.pk.seed.size()) << "\n";
         out << "pk_root=" << bytes_to_hex(setup.public_artifacts.pk.root.data(), setup.public_artifacts.pk.root.size()) << "\n";

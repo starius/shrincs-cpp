@@ -94,7 +94,10 @@ Measured `SHRINCS_B` points on the current 16-core host:
 
 - one stateful leaf smoke at `q=1`: `184529 ms` = about `3.08 min`;
 - full-range `stateful_only` setup for all `159` slots:
-  `2296602 ms` = about `38.28 min`.
+  `2296602 ms` = about `38.28 min`;
+- implemented truncated `stateful_only` setup at `Q_cap = 16`:
+  `235988 ms` = about `3.93 min`, with direct sign-only wall clock about
+  `225 ms` and verifier success.
 
 The current setup work is parallelized across `min(Q_cap, threads)`, and the
 host has 16 hardware threads. That gives two useful bounds:
@@ -113,7 +116,7 @@ That yields:
 
 | Honest stateful slots `Q_cap` | Waves on 16 cores | Estimated setup time |
 | ---: | ---: | ---: |
-| `1 .. 16` | `1` | about `3.1 .. 3.8 min` |
+| `1 .. 16` | `1` | about `3.1 .. 3.9 min` |
 | `17 .. 32` | `2` | about `6.2 .. 7.7 min` |
 | `33 .. 48` | `3` | about `9.2 .. 11.5 min` |
 | `49 .. 64` | `4` | about `12.3 .. 15.3 min` |
@@ -142,7 +145,7 @@ Why that is the clean first target:
 
 - it preserves full utilization of the current 16-core host;
 - it stays in one parallel wave;
-- it should land around `3.1 .. 3.8 min` on the current data;
+- it now measures at about `3.93 min` on the current data;
 - it gives 16 honest stateful signatures instead of 159.
 
 If the target is relaxed slightly:

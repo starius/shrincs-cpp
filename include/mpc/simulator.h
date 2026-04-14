@@ -43,6 +43,7 @@ namespace MPC
     {
         std::string key_id;
         LocalSimulatorMode mode = LocalSimulatorMode::STATEFUL_ONLY;
+        uint32_t max_stateful_q = HSF + 1;
         LocalSimulatorPartyState party0;
         LocalSimulatorPartyState party1;
         StatefulSetupArtifacts public_artifacts;
@@ -96,15 +97,38 @@ namespace MPC
         const std::string& party0_log_path,
         const std::string& party1_log_path,
         LocalSimulatorMode mode,
+        uint32_t max_stateful_q,
+        SecureKernels& kernels);
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode,
+        uint32_t max_stateful_q);
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode,
         SecureKernels& kernels);
     LocalSimulatorSetup simulate_local_setup(
         const std::string& party0_log_path,
         const std::string& party1_log_path,
         LocalSimulatorMode mode);
-    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path, SecureKernels& kernels);
-    LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path);
-    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid, SecureKernels& kernels);
-    LocalSimulatorSignResult simulate_local_stateful_sign(LocalSimulatorSetup& setup, const std::vector<unsigned char>& message, const std::string& sid);
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        SecureKernels& kernels);
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path);
+    LocalSimulatorSignResult simulate_local_stateful_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
+        const std::string& sid,
+        SecureKernels& kernels);
+    LocalSimulatorSignResult simulate_local_stateful_sign(
+        LocalSimulatorSetup& setup,
+        const std::vector<unsigned char>& message,
+        const std::string& sid);
     LocalSimulatorStatelessSignResult simulate_local_stateless_sign(
         LocalSimulatorSetup& setup,
         const std::vector<unsigned char>& message,

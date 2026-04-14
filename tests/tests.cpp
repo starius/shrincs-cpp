@@ -598,7 +598,12 @@ TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
     std::vector<unsigned char> share0;
     std::vector<unsigned char> share1;
     MPC::CleartextSimulatorKernels kernels;
-    auto public_material = kernels.secure_wots_chain_batch(lhs, rhs, share0, share1);
+    auto public_material = kernels.secure_wots_chain_batch(
+        lhs,
+        rhs,
+        share0,
+        share1,
+        HSF + 1);
     auto top_stateless_leaves = kernels.secure_top_xmss_leaf_batch(lhs, rhs);
     auto assembled = MPC::assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, combined.pk_seed.data());
     std::vector<unsigned char> stateful_chain_cache;
@@ -1081,6 +1086,52 @@ TEST(MPCSimulatorTest, SetupAndStatefulSignProduceStandardSignatures) {
     std::filesystem::remove(party1_log);
 }
 
+TEST(MPCSimulatorTest, TruncatedStatefulCapacityRejectsQPastCap) {
+    auto party0_log = unique_state_log_path("mpc-sim-truncated-party0");
+    auto party1_log = unique_state_log_path("mpc-sim-truncated-party1");
+
+    auto setup = MPC::simulate_local_setup(
+        party0_log,
+        party1_log,
+        MPC::LocalSimulatorMode::STATEFUL_ONLY,
+        1u);
+    EXPECT_EQ(setup.max_stateful_q, 1u);
+    std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x41);
+
+    auto first = MPC::simulate_local_stateful_sign(setup, message, "sid-1");
+    EXPECT_EQ(first.q, 1u);
+    EXPECT_TRUE(shrincs_verify(
+        message,
+        first.signature.data(),
+        first.signature.size(),
+        setup.public_artifacts.pk));
+
+    try {
+        (void)MPC::simulate_local_stateful_sign(setup, message, "sid-2");
+        FAIL() << "stateful signing past max_stateful_q should fail";
+    } catch (const std::runtime_error& ex) {
+        EXPECT_NE(
+            std::string(ex.what()).find("Stateful signature capacity exhausted"),
+            std::string::npos);
+    }
+
+    MPC::StatefulSigningStore store0(party0_log);
+    MPC::StatefulSigningStore store1(party1_log);
+    EXPECT_EQ(store0.next_q(), 2u);
+    EXPECT_EQ(store1.next_q(), 2u);
+    ASSERT_EQ(store0.sessions().size(), 1u);
+    ASSERT_EQ(store1.sessions().size(), 1u);
+    EXPECT_EQ(store0.sessions()[0].sid, "sid-1");
+    EXPECT_EQ(store1.sessions()[0].sid, "sid-1");
+    EXPECT_EQ(store0.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    EXPECT_EQ(store1.sessions()[0].status, MPC::SessionStatus::CONSUMED);
+    EXPECT_EQ(read_text_file(party0_log).find("sid-2"), std::string::npos);
+    EXPECT_EQ(read_text_file(party1_log).find("sid-2"), std::string::npos);
+
+    std::filesystem::remove(party0_log);
+    std::filesystem::remove(party1_log);
+}
+
 TEST(MPCSimulatorTest, WrongShareBurnsQ) {
     auto party0_log = unique_state_log_path("mpc-sim-burn-party0");
     auto party1_log = unique_state_log_path("mpc-sim-burn-party1");
@@ -1470,11 +1521,16 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     auto party1_log = (workdir / "party1.log").string();
     auto setup_dir = workdir / "saved";
 
-    auto setup = MPC::simulate_local_setup(party0_log, party1_log);
+    auto setup = MPC::simulate_local_setup(
+        party0_log,
+        party1_log,
+        MPC::LocalSimulatorMode::STATEFUL_ONLY,
+        7u);
     MPC::save_local_simulator_setup(setup_dir.string(), setup);
     auto loaded = MPC::load_local_simulator_setup(setup_dir.string());
 
     EXPECT_EQ(loaded.key_id, setup.key_id);
+    EXPECT_EQ(loaded.max_stateful_q, 7u);
     EXPECT_EQ(loaded.party0.state_log_path, (setup_dir / "party0.log").string());
     EXPECT_EQ(loaded.party1.state_log_path, (setup_dir / "party1.log").string());
     EXPECT_EQ(loaded.party0.stateful_chain_cache_share, setup.party0.stateful_chain_cache_share);
@@ -1487,6 +1543,7 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
 
     auto inspect = MPC::local_simulator_inspect(setup_dir.string());
     EXPECT_NE(inspect.find("key_id=" + setup.key_id), std::string::npos);
+    EXPECT_NE(inspect.find("max_stateful_q=7"), std::string::npos);
     EXPECT_NE(inspect.find("next_q_party0=1"), std::string::npos);
 
     std::vector<unsigned char> message = std::vector<unsigned char>(32, 0x55);

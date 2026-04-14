@@ -1,4 +1,5 @@
 #include <array>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
@@ -16,10 +17,24 @@
 
 namespace
 {
+    uint32_t parse_max_stateful_q(const std::string& raw)
+    {
+        char* end = nullptr;
+        const unsigned long parsed = std::strtoul(raw.c_str(), &end, 10);
+        if (end == raw.c_str() || *end != '\0' || parsed < 1 ||
+            parsed > static_cast<unsigned long>(HSF + 1))
+        {
+            throw std::runtime_error("max_stateful_q must be an integer in [1, HSF + 1]");
+        }
+
+        return static_cast<uint32_t>(parsed);
+    }
+
     void print_usage()
     {
         std::cerr << "Usage:\n";
-        std::cerr << "  mpc_simulator_libote setup <directory> [stateful_only|full]\n";
+        std::cerr << "  mpc_simulator_libote setup <directory> [stateful_only|full] [max_stateful_q]\n";
+        std::cerr << "  mpc_simulator_libote setup <directory> [max_stateful_q]\n";
         std::cerr << "  mpc_simulator_libote inspect <directory>\n";
         std::cerr << "  mpc_simulator_libote sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote sign-stateless <directory> <sid> <message-hex>\n";
@@ -43,6 +58,7 @@ namespace
         std::filesystem::remove(directory / "party1.bin");
         std::filesystem::remove(directory / "public.bin");
         std::filesystem::remove(directory / "mode.txt");
+        std::filesystem::remove(directory / "max_stateful_q.txt");
         std::filesystem::remove(directory / "party0.log");
         std::filesystem::remove(directory / "party1.log");
         std::filesystem::remove(directory / "party0.stateless.log");
@@ -143,16 +159,34 @@ int main(int argc, char** argv)
 
         if (command == "setup")
         {
-            if (argc != 3 && argc != 4)
+            if (argc < 3 || argc > 5)
             {
                 print_usage();
                 return 1;
             }
 
             auto kernels = require_libote_backend();
-            const auto mode = argc == 4
-                ? MPC::parse_local_simulator_mode(argv[3])
-                : MPC::LocalSimulatorMode::STATEFUL_ONLY;
+            auto mode = MPC::LocalSimulatorMode::STATEFUL_ONLY;
+            uint32_t max_stateful_q = HSF + 1;
+            if (argc >= 4)
+            {
+                try
+                {
+                    mode = MPC::parse_local_simulator_mode(argv[3]);
+                    if (argc == 5)
+                    {
+                        max_stateful_q = parse_max_stateful_q(argv[4]);
+                    }
+                }
+                catch (const std::runtime_error&)
+                {
+                    if (argc != 4)
+                    {
+                        throw;
+                    }
+                    max_stateful_q = parse_max_stateful_q(argv[3]);
+                }
+            }
             std::filesystem::create_directories(directory);
             clear_existing_setup_files(directory);
 
@@ -160,12 +194,14 @@ int main(int argc, char** argv)
                 (directory / "party0.log").string(),
                 (directory / "party1.log").string(),
                 mode,
+                max_stateful_q,
                 *kernels);
             MPC::save_local_simulator_setup(directory.string(), setup);
 
             std::cout << "backend=SilentOtTriple_GMW\n";
             std::cout << "directory=" << directory.string() << "\n";
             std::cout << "mode=" << MPC::local_simulator_mode_name(setup.mode) << "\n";
+            std::cout << "max_stateful_q=" << setup.max_stateful_q << "\n";
             std::cout << "key_id=" << setup.key_id << "\n";
             std::cout << "sample_secret_shares_ms=" << setup.metrics.sample_secret_shares_ms << "\n";
             std::cout << "commitment_check_ms=" << setup.metrics.commitment_check_ms << "\n";

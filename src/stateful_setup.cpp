@@ -10,6 +10,14 @@ namespace MPC
 {
     namespace
     {
+        void validate_max_stateful_q(uint32_t max_stateful_q)
+        {
+            if (max_stateful_q < 1 || max_stateful_q > HSF + 1)
+            {
+                throw std::runtime_error("Invalid max stateful q");
+            }
+        }
+
         void validate_q(uint32_t q)
         {
             if (q < 1 || q > HSF + 1)
@@ -30,11 +38,41 @@ namespace MPC
             }
         }
 
+        std::array<unsigned char, N> derive_stateful_placeholder_leaf(
+            const unsigned char* pk_seed,
+            uint32_t q)
+        {
+            constexpr char kLabel[] = "shrincs-stateful-placeholder-leaf/v1";
+
+            std::array<unsigned char, N> out{};
+            std::array<unsigned char, 4> q_bytes{
+                static_cast<unsigned char>((q >> 24) & 0xff),
+                static_cast<unsigned char>((q >> 16) & 0xff),
+                static_cast<unsigned char>((q >> 8) & 0xff),
+                static_cast<unsigned char>(q & 0xff),
+            };
+
+            SHA256_CTX ctx;
+            SHA256_Init(&ctx);
+            ctx = HASH::sha256_add_to_ctx(
+                ctx,
+                reinterpret_cast<const unsigned char*>(kLabel),
+                sizeof(kLabel) - 1);
+            ctx = HASH::sha256_add_to_ctx(ctx, pk_seed, N);
+            ctx = HASH::sha256_add_to_ctx(ctx, q_bytes.data(), q_bytes.size());
+            HASH::sha256_finalize(ctx, out.data());
+            out[0] ^= 0x5A;
+            return out;
+        }
+
         StatefulSetupPublicMaterial derive_stateful_setup_public_material_from_chain_starts(
             const unsigned char* stateful_chain_starts,
             const unsigned char* pk_seed,
+            uint32_t max_stateful_q,
             std::vector<unsigned char>* stateful_chain_cache_out)
         {
+            validate_max_stateful_q(max_stateful_q);
+
             StatefulSetupPublicMaterial public_material;
             std::vector<unsigned char> stateful_chain_cache((HSF + 1) * L * W * N);
             unsigned char* adrs = new unsigned char[32]();
@@ -49,7 +87,7 @@ namespace MPC
             std::vector<unsigned char> endpoints(L * N);
             setLayerAddress(adrs, 0);
             setTreeAddress(adrs, 0, 0);
-            for (uint32_t q = 1; q <= HSF + 1; q++)
+            for (uint32_t q = 1; q <= max_stateful_q; q++)
             {
                 const size_t start_offset = static_cast<size_t>(q - 1) * L * N;
                 const size_t chain_cache_offset = stateful_chain_cache_offset(q, 0, 0);
@@ -194,8 +232,11 @@ namespace MPC
             const StatefulSetupPublicMaterial& public_material,
             const unsigned char* pk_seed,
             const unsigned char* sl_override,
-            const std::vector<unsigned char>* top_stateless_leaves)
+            const std::vector<unsigned char>* top_stateless_leaves,
+            uint32_t max_stateful_q)
         {
+            validate_max_stateful_q(max_stateful_q);
+
             if (public_material.stateful_chain_commitments.size() !=
                     static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN ||
                 public_material.stateful_endpoints.size() !=
@@ -235,15 +276,23 @@ namespace MPC
                 "q");
             for (uint32_t q = 1; q <= HSF + 1; q++)
             {
-                auto leaf = WOTS_C::wots_public_key_from_endpoints(
-                    public_material.stateful_endpoints.data() +
-                        stateful_endpoint_offset(q, 0),
-                    hash_ctx,
-                    adrs,
-                    q,
-                    true);
-                memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
-                delete[] leaf;
+                if (q <= max_stateful_q)
+                {
+                    auto leaf = WOTS_C::wots_public_key_from_endpoints(
+                        public_material.stateful_endpoints.data() +
+                            stateful_endpoint_offset(q, 0),
+                        hash_ctx,
+                        adrs,
+                        q,
+                        true);
+                    memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf, N);
+                    delete[] leaf;
+                }
+                else
+                {
+                    const auto leaf = derive_stateful_placeholder_leaf(pk_seed, q);
+                    memcpy(artifacts.stateful_leaves.data() + (q - 1) * N, leaf.data(), N);
+                }
                 leaf_progress.increment();
             }
             leaf_progress.finish();
@@ -522,10 +571,13 @@ namespace MPC
     StatefulSetupPublicMaterial derive_stateful_setup_public_material(
         const unsigned char* sk_seed,
         const unsigned char* pk_seed,
-        std::vector<unsigned char>* stateful_chain_cache_out)
+        std::vector<unsigned char>* stateful_chain_cache_out,
+        uint32_t max_stateful_q)
     {
+        validate_max_stateful_q(max_stateful_q);
+
         std::vector<unsigned char> stateful_chain_starts((HSF + 1) * L * N);
-        for (uint32_t q = 1; q <= HSF + 1; q++)
+        for (uint32_t q = 1; q <= max_stateful_q; q++)
         {
             derive_wots_start_share_batch(
                 sk_seed,
@@ -538,6 +590,7 @@ namespace MPC
         return derive_stateful_setup_public_material_from_chain_starts(
             stateful_chain_starts.data(),
             pk_seed,
+            max_stateful_q,
             stateful_chain_cache_out);
     }
 
@@ -545,13 +598,16 @@ namespace MPC
         const unsigned char* lhs_wots_start_share_seed,
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed,
-        std::vector<unsigned char>* stateful_chain_cache_out)
+        std::vector<unsigned char>* stateful_chain_cache_out,
+        uint32_t max_stateful_q)
     {
+        validate_max_stateful_q(max_stateful_q);
+
         std::vector<unsigned char> stateful_chain_starts((HSF + 1) * L * N);
         std::vector<unsigned char> lhs_starts(L * N);
         std::vector<unsigned char> rhs_starts(L * N);
 
-        for (uint32_t q = 1; q <= HSF + 1; q++)
+        for (uint32_t q = 1; q <= max_stateful_q; q++)
         {
             derive_wots_start_share_batch(
                 lhs_wots_start_share_seed,
@@ -575,6 +631,7 @@ namespace MPC
         return derive_stateful_setup_public_material_from_chain_starts(
             stateful_chain_starts.data(),
             pk_seed,
+            max_stateful_q,
             stateful_chain_cache_out);
     }
 
@@ -715,33 +772,48 @@ namespace MPC
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const std::vector<unsigned char>& top_stateless_leaves,
-        const unsigned char* pk_seed)
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q)
     {
         return assemble_stateful_setup_artifacts_common(
             public_material,
             pk_seed,
             nullptr,
-            &top_stateless_leaves);
+            &top_stateless_leaves,
+            max_stateful_q);
     }
 
     StatefulSetupArtifacts assemble_stateful_setup_artifacts(
         const StatefulSetupPublicMaterial& public_material,
         const unsigned char* sl,
-        const unsigned char* pk_seed)
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q)
     {
         return assemble_stateful_setup_artifacts_common(
             public_material,
             pk_seed,
             sl,
-            nullptr);
+            nullptr,
+            max_stateful_q);
     }
 
-    StatefulSetupArtifacts derive_stateful_setup_artifacts(const unsigned char* sk_seed, const unsigned char* pk_seed)
+    StatefulSetupArtifacts derive_stateful_setup_artifacts(
+        const unsigned char* sk_seed,
+        const unsigned char* pk_seed,
+        uint32_t max_stateful_q)
     {
         std::vector<unsigned char> stateful_chain_cache;
-        auto public_material = derive_stateful_setup_public_material(sk_seed, pk_seed, &stateful_chain_cache);
+        auto public_material = derive_stateful_setup_public_material(
+            sk_seed,
+            pk_seed,
+            &stateful_chain_cache,
+            max_stateful_q);
         auto top_stateless_leaves = derive_top_stateless_leaves(sk_seed, pk_seed);
-        auto artifacts = assemble_stateful_setup_artifacts(public_material, top_stateless_leaves, pk_seed);
+        auto artifacts = assemble_stateful_setup_artifacts(
+            public_material,
+            top_stateless_leaves,
+            pk_seed,
+            max_stateful_q);
         artifacts.stateful_chain_cache = std::move(stateful_chain_cache);
         return artifacts;
     }

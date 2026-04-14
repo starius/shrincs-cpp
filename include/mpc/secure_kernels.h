@@ -39,7 +39,8 @@ namespace MPC
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs,
                 std::vector<unsigned char>& share0,
-                std::vector<unsigned char>& share1) = 0;
+                std::vector<unsigned char>& share1,
+                uint32_t max_stateful_q) = 0;
             virtual std::vector<unsigned char> secure_top_xmss_leaf_batch(
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs) = 0;
@@ -77,7 +78,8 @@ namespace MPC
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs,
                 std::vector<unsigned char>& share0,
-                std::vector<unsigned char>& share1) override;
+                std::vector<unsigned char>& share1,
+                uint32_t max_stateful_q) override;
             std::vector<unsigned char> secure_top_xmss_leaf_batch(
                 const DealerlessSecretShares& lhs,
                 const DealerlessSecretShares& rhs) override;

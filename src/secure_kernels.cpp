@@ -16,7 +16,8 @@ namespace MPC
         const DealerlessSecretShares& lhs,
         const DealerlessSecretShares& rhs,
         std::vector<unsigned char>& share0,
-        std::vector<unsigned char>& share1)
+        std::vector<unsigned char>& share1,
+        uint32_t max_stateful_q)
     {
         std::vector<unsigned char> clear_cache;
         const auto combined = combine_dealerless_secret_shares(lhs, rhs);
@@ -24,7 +25,8 @@ namespace MPC
             lhs.wots_start_share_seed.data(),
             rhs.wots_start_share_seed.data(),
             combined.pk_seed.data(),
-            &clear_cache);
+            &clear_cache,
+            max_stateful_q);
 
         share0.resize(clear_cache.size());
         share1.resize(clear_cache.size());

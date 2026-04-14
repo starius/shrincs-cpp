@@ -49,6 +49,14 @@ namespace MPC
 
     namespace
     {
+        void validate_max_stateful_q(uint32_t max_stateful_q)
+        {
+            if (max_stateful_q < 1 || max_stateful_q > HSF + 1)
+            {
+                throw std::runtime_error("max_stateful_q must be in [1, HSF + 1]");
+            }
+        }
+
         void xor_vectors(const std::vector<unsigned char>& lhs, const std::vector<unsigned char>& rhs, unsigned char* out)
         {
             if (lhs.size() != rhs.size())
@@ -153,8 +161,11 @@ namespace MPC
         const std::string& party0_log_path,
         const std::string& party1_log_path,
         LocalSimulatorMode mode,
+        uint32_t max_stateful_q,
         SecureKernels& kernels)
     {
+        validate_max_stateful_q(max_stateful_q);
+
         const auto total_start = std::chrono::steady_clock::now();
         log_setup_stage_start("setup");
         ensure_empty_store(party0_log_path);
@@ -162,6 +173,7 @@ namespace MPC
 
         LocalSimulatorSetup setup;
         setup.mode = mode;
+        setup.max_stateful_q = max_stateful_q;
         setup.party0.state_log_path = party0_log_path;
         setup.party1.state_log_path = party1_log_path;
         setup.party0.stateless_log_path = party0_log_path + ".stateless";
@@ -204,7 +216,8 @@ namespace MPC
             setup.party0.secret_shares,
             setup.party1.secret_shares,
             setup.party0.stateful_chain_cache_share,
-            setup.party1.stateful_chain_cache_share);
+            setup.party1.stateful_chain_cache_share,
+            setup.max_stateful_q);
         setup.metrics.stateful_wots_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stage_start).count();
@@ -251,14 +264,16 @@ namespace MPC
             setup.public_artifacts = assemble_stateful_setup_artifacts(
                 public_material,
                 top_stateless_leaves,
-                combined.pk_seed.data());
+                combined.pk_seed.data(),
+                setup.max_stateful_q);
         }
         else
         {
             setup.public_artifacts = assemble_stateful_setup_artifacts(
                 public_material,
                 sl.data(),
-                combined.pk_seed.data());
+                combined.pk_seed.data(),
+                setup.max_stateful_q);
         }
         setup.metrics.public_assembly_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -284,7 +299,36 @@ namespace MPC
             party0_log_path,
             party1_log_path,
             mode,
+            HSF + 1,
             default_secure_kernels());
+    }
+
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode,
+        uint32_t max_stateful_q)
+    {
+        return simulate_local_setup(
+            party0_log_path,
+            party1_log_path,
+            mode,
+            max_stateful_q,
+            default_secure_kernels());
+    }
+
+    LocalSimulatorSetup simulate_local_setup(
+        const std::string& party0_log_path,
+        const std::string& party1_log_path,
+        LocalSimulatorMode mode,
+        SecureKernels& kernels)
+    {
+        return simulate_local_setup(
+            party0_log_path,
+            party1_log_path,
+            mode,
+            HSF + 1,
+            kernels);
     }
 
     LocalSimulatorSetup simulate_local_setup(const std::string& party0_log_path, const std::string& party1_log_path)
@@ -293,6 +337,7 @@ namespace MPC
             party0_log_path,
             party1_log_path,
             LocalSimulatorMode::STATEFUL_ONLY,
+            HSF + 1,
             default_secure_kernels());
     }
 
@@ -305,6 +350,7 @@ namespace MPC
             party0_log_path,
             party1_log_path,
             LocalSimulatorMode::STATEFUL_ONLY,
+            HSF + 1,
             kernels);
     }
 
@@ -340,6 +386,12 @@ namespace MPC
 
         LocalSimulatorSignResult result{};
         result.q = store0.next_q();
+        if (result.q > setup.max_stateful_q)
+        {
+            throw std::runtime_error(
+                "Stateful signature capacity exhausted at q=" + std::to_string(result.q) +
+                " with max_stateful_q=" + std::to_string(setup.max_stateful_q));
+        }
 
         const std::string message_hash = hash_message_hex(message);
         store0.reserve(sid, result.q, message_hash);

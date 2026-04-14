@@ -1036,6 +1036,12 @@ Reason:
   - `setup_total_ms=2296602`
   - `sign` emitted a signature at `q=1`
   - `verify` returned `valid=true`;
+- truncated `SHRINCS_B` `stateful_only` at `max_stateful_q=16` now passes end
+  to end with `SHRINCS_LIBOTE_SETUP_THREADS=16`:
+  - `setup_total_ms=235988`
+  - direct sign-only wall clock was about `225 ms`
+  - `inspect` reported `max_stateful_q=16`
+  - `verify` returned `valid=true`;
 - reduced `SHRINCS_B` `full` setup at
   `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1`,
   `SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1`,
@@ -1074,6 +1080,7 @@ Current timing summary:
 | `SHRINCS_L` | `stateful_only` | about `2.50 min` | `91 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_L` | `full` | about `49.98 min` | about `47.22 min` | unreduced corrected setup and corrected stateless sign, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `stateful_only` | about `38.28 min` | about `256 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16`; sign-only wall clock from a prepared setup |
+| `SHRINCS_B` | `stateful_only` | about `3.93 min` | about `225 ms` | truncated-capacity mode with `Q_cap = 16`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `full` | about `6.24 min` | not completed | reduced setup only at `stateful_q_range=1`, `top_xmss_leaf_range=1`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `full` | about `13.93 h` | hours-scale | unreduced setup/sign estimate on the same 16-core host; not yet completed end to end |
 
