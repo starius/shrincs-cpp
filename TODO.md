@@ -926,6 +926,17 @@ Follow-up:
 - interrupted stateless-sign runs leave a reserved session in
   `party*.stateless.log`, so repeat measurements need either a clean consume /
   burn path or a fresh copy of the setup directory;
+- milestone conclusion on 2026-04-13:
+  - the current branch now supports a dealerless `2-of-2`
+    `SHRINCS_L` local-simulator PoC covering:
+    - stateful setup and signing
+    - `full`-mode stateless setup and signing
+  - the intended security claim is malicious security with abort under the
+    repo's `MR_KYBER + KOS` libOTe path;
+  - for stateless signing, the `public_prf` grind remains intentionally
+    outside MPC, while the secret-dependent signing work is kernel-backed;
+  - this is a simulator milestone, not yet a distributed two-process runtime
+    or a formal proof / audit milestone;
 - the next branch is no longer correctness conversion, but measurement
   packaging and deciding whether this fallback cost needs optimization before
   CI.
