@@ -10,13 +10,17 @@
 
 ## Current Project State
 
+- `SHRINCS_PARAMSET=L|B` now selects the MPC parameter set across builds,
+  wrappers, and tests.
 - `stateful_only` remains the stable fast baseline.
 - `full` setup has real MPC coverage for the current setup kernels.
 - `full` stateless signing now rebuilds the lower XMSS subtree honestly at sign
   time, so the earlier fast seconds-scale sign numbers are obsolete.
-- the corrected `full` stateless signer is a slow but security-valid fallback
-  in the tens-of-minutes range; use [TODO.md](./TODO.md) for the current
-  corrected setup/sign timings and the remaining optimization-vs-CI decision.
+- the corrected `full` stateless signer is a slow but security-valid fallback:
+  `SHRINCS_L` is still the completed full-mode milestone, while the current
+  `SHRINCS_B` full fallback is hours-scale on a 16-core host; use
+  [TODO.md](./TODO.md) for the current setup/sign timings and the remaining
+  optimization-vs-CI decision.
 
 ## Local Tooling
 

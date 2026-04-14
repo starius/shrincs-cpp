@@ -1008,6 +1008,66 @@ Follow-up:
     construction first;
   - keep `top_stateless_wots_ms` as the setup-side optimization target.
 
+### 43. Parameterize MPC tooling for `SHRINCS_B` and run the first bring-up
+
+Status update on 2026-04-14:
+
+- completed for selector plumbing and `SHRINCS_B` stateful validation;
+- reduced `SHRINCS_B` `full` setup is validated;
+- corrected `SHRINCS_B` stateless signing is currently runtime-blocked on the
+  available 16-core host rather than failing from a new correctness bug.
+
+Reason:
+
+- the MPC tools, wrappers, bench runner, and tests now share one
+  `SHRINCS_PARAMSET=L|B` selector instead of hardcoded `SHRINCS_L` builds;
+- the `SHRINCS_L` regression slice stayed green under that selector:
+  - focused tests passed;
+  - `prf_msg` smoke passed;
+  - stateful leaf smoke passed;
+  - `stateful_only` smoke passed;
+  - reduced `full` setup and `sign-stateless` still passed;
+- the first `SHRINCS_B` validation slice is now green:
+  - focused stateful tests passed;
+  - `prf_msg` smoke passed;
+  - stateful leaf smoke at `q=1` passed with `total_ms=184529`;
+- full-range `SHRINCS_B` `stateful_only` now passes end to end with
+  `SHRINCS_LIBOTE_SETUP_THREADS=16`:
+  - `stateful_wots_ms=2296580`
+  - `setup_total_ms=2296602`
+  - `sign` emitted a signature at `q=1`
+  - `verify` returned `valid=true`;
+- reduced `SHRINCS_B` `full` setup at
+  `SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1`,
+  `SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1`,
+  `SHRINCS_LIBOTE_SETUP_THREADS=16` passed with:
+  - `stateful_wots_ms=187434`
+  - `top_stateless_wots_ms=186854`
+  - `setup_total_ms=374310`
+  - `inspect` reported `mode=full`.
+
+Follow-up:
+
+- the remaining blocker is runtime, not a newly discovered `SHRINCS_B`
+  correctness failure:
+  - a reduced `SHRINCS_B` `sign-stateless` run launched cleanly and stayed
+    active for more than seven minutes at about `5 GiB` RSS with no early
+    assertion, abort, or verifier mismatch;
+  - the corrected signer rebuilds one honest lower height-12 subtree with the
+    same stateless leaf kernel used by the top-stateless setup path;
+  - the measured one-leaf `SHRINCS_B` top-stateless cost
+    `top_stateless_wots_ms=186854` therefore implies about
+    `47834624 ms` (`13.29 h`) just to rebuild one full `4096`-leaf lower
+    subtree at `16` threads, before auth extraction and the selected top-layer
+    leaf work;
+  - combining that estimate with the measured `SHRINCS_B`
+    `stateful_only` baseline implies an unreduced `SHRINCS_B` `full` setup on
+    the order of `13.93 h` on the same host;
+- do not claim a completed `SHRINCS_B` full-mode milestone yet;
+- if `SHRINCS_B` full mode matters before CI, either budget multi-hour runs
+  explicitly or optimize the stateless setup/sign cost first;
+- keep `SHRINCS_L` as the completed full-mode PoC milestone for now.
+
 ## High-Priority Correctness Bugs
 
 ### 1. Lower stateless XMSS auth path is not tied to a fixed subtree root

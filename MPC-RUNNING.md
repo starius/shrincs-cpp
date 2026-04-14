@@ -31,6 +31,18 @@ Do not mix host compilers or host OpenSSL with this flow. The flake shell
 pins the compiler toolchain, exports `CC` and `CXX`, and exports the
 OpenSSL variables consumed by the local CMake builds.
 
+## Parameter Set Selector
+
+The MPC tooling now accepts one shared selector:
+
+```bash
+export SHRINCS_PARAMSET=L   # default
+export SHRINCS_PARAMSET=B
+```
+
+Use the same selector across tests, smokes, setup, signing, and benches.
+The wrappers rebuild the matching parameter-set binary automatically.
+
 ## First-Time Setup
 
 From the repo root, inside `nix develop`:
@@ -64,39 +76,50 @@ Examples:
 ./tools/stateful-leaf-gmw-smoke.sh leaf-smoke 1
 ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim
 ./tools/run-tests.sh
+
+SHRINCS_PARAMSET=B ./tools/prf-gmw-smoke.sh prf-smoke
+SHRINCS_PARAMSET=B ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim-b
 ```
 
 ## Manual Build Outputs
 
 The main MPC binaries are built under `.build/`:
 
-- `.build/mpc_simulator_libote/mpc_simulator_libote`
-- `.build/mpc_stateful_leaf_gmw/mpc_stateful_leaf_gmw`
-- `.build/mpc_prf_msg_gmw/mpc_prf_msg_gmw`
+- `.build/mpc_simulator_libote-l/mpc_simulator_libote`
+- `.build/mpc_simulator_libote-b/mpc_simulator_libote`
+- `.build/mpc_stateful_leaf_gmw-l/mpc_stateful_leaf_gmw`
+- `.build/mpc_stateful_leaf_gmw-b/mpc_stateful_leaf_gmw`
+- `.build/mpc_prf_msg_gmw-l/mpc_prf_msg_gmw`
+- `.build/mpc_prf_msg_gmw-b/mpc_prf_msg_gmw`
 
 If you need to rebuild them manually, stay inside `nix develop` and run:
 
 ```bash
+export SHRINCS_PARAMSET=L   # or B
+
 cmake -S tools/mpc_simulator_libote \
-  -B .build/mpc_simulator_libote \
+  -B .build/mpc_simulator_libote-${SHRINCS_PARAMSET,,} \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DSHRINCS_PARAMSET="$SHRINCS_PARAMSET" \
   -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
-cmake --build .build/mpc_simulator_libote
+cmake --build .build/mpc_simulator_libote-${SHRINCS_PARAMSET,,}
 
 cmake -S tools/mpc_stateful_leaf_gmw \
-  -B .build/mpc_stateful_leaf_gmw \
+  -B .build/mpc_stateful_leaf_gmw-${SHRINCS_PARAMSET,,} \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DSHRINCS_PARAMSET="$SHRINCS_PARAMSET" \
   -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
-cmake --build .build/mpc_stateful_leaf_gmw
+cmake --build .build/mpc_stateful_leaf_gmw-${SHRINCS_PARAMSET,,}
 
 cmake -S tools/mpc_prf_msg_gmw \
-  -B .build/mpc_prf_msg_gmw \
+  -B .build/mpc_prf_msg_gmw-${SHRINCS_PARAMSET,,} \
   -GNinja \
   -DCMAKE_BUILD_TYPE=Release \
+  -DSHRINCS_PARAMSET="$SHRINCS_PARAMSET" \
   -DCMAKE_PREFIX_PATH="$PWD/.deps/libote-silent"
-cmake --build .build/mpc_prf_msg_gmw
+cmake --build .build/mpc_prf_msg_gmw-${SHRINCS_PARAMSET,,}
 ```
 
 The wrapper scripts above are the preferred path.
@@ -129,6 +152,8 @@ Unset means the current full-range path for that stage.
 Inside `nix develop`:
 
 ```bash
+export SHRINCS_PARAMSET=L
+
 ./tools/mpc-simulator-libote.sh setup /tmp/mpc-stateful
 ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-stateful
 ./tools/mpc-simulator-libote.sh sign \
@@ -142,6 +167,7 @@ Inside `nix develop`:
 Inside `nix develop`:
 
 ```bash
+export SHRINCS_PARAMSET=L
 export SHRINCS_LIBOTE_STATEFUL_Q_RANGE=1
 export SHRINCS_LIBOTE_TOP_XMSS_LEAF_RANGE=1
 
@@ -161,6 +187,7 @@ coverage.
 Inside `nix develop`:
 
 ```bash
+export SHRINCS_PARAMSET=L
 export SHRINCS_LIBOTE_SETUP_THREADS=16
 ./tools/mpc-simulator-libote.sh setup /tmp/mpc-sim-full full
 ```
@@ -211,13 +238,19 @@ In particular, the corrected signer exposes:
 
 for the honest lower-subtree rebuild cost inside each XMSS layer.
 
-At current parameters, full-range corrected `sign-stateless` is a slow fallback
-run measured in tens of minutes, and `xmss_layer0_subtree_build_ms` dominates
-that time.
+At current parameters:
+
+- `SHRINCS_L` full-range corrected `sign-stateless` is a slow fallback run
+  measured in tens of minutes, dominated by
+  `xmss_layer0_subtree_build_ms`;
+- `SHRINCS_B` full-range corrected `sign-stateless` is currently an
+  hours-scale run on a 16-core host, so use reduced setup ranges first to
+  validate the path and treat unreduced `B` runs as long jobs.
 
 An interrupted `sign-stateless` run leaves a reserved stateless session in the
 directory's `party*.stateless.log` files. Later stateless signs against that
 same directory will be rejected until those stateless logs are reset or a fresh
+copy of the setup directory is used.
 copy of the setup directory is used.
 
 Verify:
