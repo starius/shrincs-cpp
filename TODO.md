@@ -1331,22 +1331,30 @@ Good first candidate to analyze:
 
 ### B. Truncated stateful `SHRINCS_B` capacity
 
-Idea:
+Status:
 
-- keep the `SHRINCS_B` stateful branch, but precompute only the first `Q_cap`
-  stateful WOTS slots;
-- make `Q_cap` a user-selectable setup parameter that is persisted in the
-  setup metadata;
-- fill the remaining tail with deterministic public placeholder leaves;
-- publish the resulting root and refuse `q > Q_cap`;
-- keep verifier compatibility unchanged for the actually issued signatures.
+- implemented on 2026-04-14.
+
+What landed:
+
+- the `stateful_only` setup path now accepts a user-selectable persisted
+  `max_stateful_q`;
+- setup computes real stateful WOTS material only for `q <= max_stateful_q`;
+- the remaining tail is filled with deterministic public placeholder leaves;
+- stateful signing refuses `q > max_stateful_q`;
+- verifier compatibility stays unchanged for the actually issued signatures.
 
 Why it is interesting:
 
 - current `SHRINCS_B` `stateful_only` setup is about `38.28 min`;
 - the measured one-slot lower bound is already about `3.08 min`;
 - so a reduced-capacity mode could plausibly cut setup into the
-  `3-4 min` range while keeping stateful sign latency fast.
+  `3-4 min` range while keeping stateful sign latency fast;
+- the first measured reference point now exists:
+  - `Q_cap = 16`
+  - setup about `3.93 min`
+  - sign-only wall clock about `225 ms`
+  - `verify` returned `valid=true`.
 
 Main caveat:
 
@@ -1354,9 +1362,12 @@ Main caveat:
 - it helps `stateful_only` much more than unreduced `full`, because the latter
   is dominated by the stateless side.
 
-Design note:
+Remaining follow-up:
 
-- see [stateful-b-truncated-capacity.md](./stateful-b-truncated-capacity.md).
+- extend the timing sweep beyond the first published `Q_cap = 16` point if we
+  want a fuller setup-latency curve such as `Q_cap = 1, 4, 8, 16, 32`;
+- keep the chosen `Q_cap` explicit anywhere the timing tables publish this
+  mode, since it is intentionally not the full-capacity `SHRINCS_B` branch.
 
 ## Engineering Idea Backlog
 
