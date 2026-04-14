@@ -1121,6 +1121,112 @@ Validation:
 - corrected unreduced `full` setup/sign/verify passed with `valid=true`;
 - unreduced `full` setup completed with the expected full-range timings.
 
+## Speedup Research
+
+This section records the current performance analysis of the MPC WOTS path and
+the most plausible acceleration directions.
+
+### What the current code and measurements imply
+
+- the hot path is the malicious GMW SHA-256 backend that drives the WOTS chain
+  steps, not the public Merkle assembly;
+- the recorded metrics consistently show `triple_generation_ms` dominating leaf
+  kernels, with `circuit_eval_ms` much smaller;
+- the recorded network traffic for the leaf smokes is tiny relative to wall
+  time, so the current runs are not network-bound;
+- the corrected stateless fallback is dominated by honest lower-subtree
+  reconstruction, and that reconstruction repeatedly invokes the same secure
+  leaf kernel that setup uses for top-stateless leaves.
+
+Concrete repo evidence:
+
+- one stateless or stateful leaf kernel executes `W - 1` secure SHA-256 steps
+  across `L` chains in `libote_secure_*_leaf_chain_cache_gmw(...)`;
+- for `SHRINCS_B`, `W = 256` and `L = 16`, so one leaf implies about
+  `255 * 16 = 4080` secure chain-step jobs;
+- for `SHRINCS_L`, `W = 4` and `L = 64`, so one leaf implies about
+  `3 * 64 = 192` secure chain-step jobs;
+- this explains why `SHRINCS_B` is much slower even before tree-level effects;
+- in the corrected signer, `build_stateless_subtree_leaves(...)` rebuilds
+  `1 << H_PRIME = 4096` leaves for one lower subtree, and each leaf currently
+  goes through the full secure leaf kernel.
+
+Current interpretation:
+
+- the bottleneck is best described as CPU-side cryptographic preprocessing
+  bound, not memory-bandwidth bound in the classic sense;
+- there is still meaningful allocation and cache-traffic overhead in the hot
+  loops, but the dominant cost is the malicious OT / triple-generation work.
+
+### Why the current `SHRINCS_B` full fallback is so expensive
+
+- reduced `SHRINCS_B` `full` setup measured:
+  - `stateful_wots_ms=187434`
+  - `top_stateless_wots_ms=186854`
+  - at `stateful_q_range=1`, `top_xmss_leaf_range=1`,
+    `SHRINCS_LIBOTE_SETUP_THREADS=16`;
+- corrected reduced `SHRINCS_B` `sign-stateless` launched cleanly and stayed
+  active for more than seven minutes at about `5 GiB` RSS with no early
+  assertion or verifier failure;
+- the same one-leaf top-stateless cost therefore implies about
+  `186854 * 4096 / 16 = 47834624 ms` (`13.29 h`) for one honest lower
+  `4096`-leaf subtree rebuild on the same 16-core host;
+- that is why the corrected `SHRINCS_B` stateless fallback is currently a
+  runtime blocker rather than a correctness blocker.
+
+### GPU assessment
+
+- a GPU could help, but not as a drop-in patch to the current libOTe-backed
+  malicious GMW path;
+- the current libOTe stack is CPU/SIMD oriented and optimized around
+  multithreaded SSE/AVX execution, not GPU kernels;
+- GPU acceleration is most plausible if we either:
+  - build a new GPU-oriented secure-computation backend for the hot kernels, or
+  - offload only the public hashing / Merkle work, which is easier but does not
+    attack the current main bottleneck.
+
+Current judgment:
+
+- GPU offload is a real research direction, but it is not the shortest path to
+  a win on this branch;
+- the first gains should come from removing wasted work in the current CPU
+  backend.
+
+### Highest-value implementation candidates
+
+1. Add an endpoint-only stateless leaf kernel.
+   The current subtree builder calls the full cache-returning leaf kernel even
+   when it only needs final endpoints in order to derive the leaf.
+2. Batch many subtree leaves together.
+   The corrected signer currently calls the secure leaf kernel once per leaf
+   while rebuilding the lower subtree. A chunked multi-leaf API should
+   amortize OT and scheduler overhead much better.
+3. Reuse per-thread buffers in subtree rebuild.
+   The current hot loop repeatedly allocates start-share buffers and leaf
+   results. Thread-local reuse should reduce allocation churn and RSS.
+4. Split selected-leaf signing work from subtree generation work.
+   The selected signing leaf needs chain values, but subtree generation mostly
+   needs endpoints. Those should not share one heavy cache-returning path.
+5. Raise the default setup parallelism and keep measuring wall-clock scaling.
+   The current default still caps at `8` threads unless the environment
+   overrides it.
+6. Try host-specific CPU build tuning only after the structural fixes above.
+   That may help, but it should not be expected to change the order of
+   magnitude by itself.
+
+### Practical recommendation
+
+- if we want the shortest path to better numbers without changing the protocol
+  claim, prioritize:
+  1. endpoint-only subtree / top-tree builders;
+  2. chunked multi-leaf batching;
+  3. buffer reuse;
+  4. then remeasure `top_stateless_wots_ms` and
+     `xmss_layer0_subtree_build_ms`;
+- if those still leave `SHRINCS_B` full mode impractical, then revisit:
+  - scheme-level changes such as non-uniform stateless heights, or
+  - a dedicated GPU-oriented backend rather than a small local tweak.
+
 ## Next Implementation Steps
 
 1. Add a dedicated stateless benchmark path for corrected `full`
