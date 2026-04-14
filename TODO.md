@@ -7,7 +7,6 @@ These are decisions made autonomously while moving the stateful MPC plan forward
 ### 1. Freeze current code semantics for the first PoC
 
 Decision:
-
 - Treat the current repository implementation as the PoC reference, even where it
   differs from the written spec.
 
@@ -1067,6 +1066,16 @@ Follow-up:
 - if `SHRINCS_B` full mode matters before CI, either budget multi-hour runs
   explicitly or optimize the stateless setup/sign cost first;
 - keep `SHRINCS_L` as the completed full-mode PoC milestone for now.
+
+Current timing summary:
+
+| Paramset | Mode | Setup time | Sign time | Notes |
+| --- | --- | ---: | ---: | --- |
+| `SHRINCS_L` | `stateful_only` | `150091 ms` | `91 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_L` | `full` | `2998518 ms` | `2833455 ms` | unreduced corrected setup and corrected stateless sign, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_B` | `stateful_only` | `2296602 ms` | about `256 ms` | full-range setup, `SHRINCS_LIBOTE_SETUP_THREADS=16`; sign-only wall clock from a prepared setup |
+| `SHRINCS_B` | `full` | `374310 ms` | not completed | reduced setup only at `stateful_q_range=1`, `top_xmss_leaf_range=1`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
+| `SHRINCS_B` | `full` | about `13.93 h` | hours-scale | unreduced setup/sign estimate on the same 16-core host; not yet completed end to end |
 
 ## High-Priority Correctness Bugs
 
