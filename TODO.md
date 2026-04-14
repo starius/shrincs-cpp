@@ -1197,19 +1197,39 @@ Current judgment:
 1. Add an endpoint-only stateless leaf kernel.
    The current subtree builder calls the full cache-returning leaf kernel even
    when it only needs final endpoints in order to derive the leaf.
+   Status:
+   implemented on 2026-04-14. Tree-building callers now use endpoint-only
+   libOTe helpers, while selected-leaf signing keeps the cache-returning path.
 2. Batch many subtree leaves together.
    The corrected signer currently calls the secure leaf kernel once per leaf
    while rebuilding the lower subtree. A chunked multi-leaf API should
    amortize OT and scheduler overhead much better.
+   Status:
+   tried on 2026-04-14 and backed out. The first chunked implementation
+   regressed badly on reduced `SHRINCS_B` `full` setup, so no batching change
+   was kept.
 3. Reuse per-thread buffers in subtree rebuild.
    The current hot loop repeatedly allocates start-share buffers and leaf
    results. Thread-local reuse should reduce allocation churn and RSS.
+   Status:
+   tried on 2026-04-14 via fixed-size hot-loop buffer changes. The measured
+   reduced `SHRINCS_B` `full` setup result did not beat the endpoint-only
+   baseline, so no buffer-reuse patch was kept.
 4. Split selected-leaf signing work from subtree generation work.
    The selected signing leaf needs chain values, but subtree generation mostly
    needs endpoints. Those should not share one heavy cache-returning path.
+   Status:
+   implemented on 2026-04-14 together with the endpoint-only tree builders.
 5. Raise the default setup parallelism and keep measuring wall-clock scaling.
    The current default still caps at `8` threads unless the environment
    overrides it.
+   Status:
+   implemented on 2026-04-14. The default now uses all detected hardware
+   threads when `SHRINCS_LIBOTE_SETUP_THREADS` is unset.
+   Measured impact on a 16-core host, reduced `SHRINCS_B` `full` setup at
+   `stateful_q_range=1`, `top_xmss_leaf_range=16`:
+   `top_stateless_wots_ms` improved from `398562` to `228648`, and
+   `setup_total_ms` improved from `581868` to `411728`.
 6. Try host-specific CPU build tuning only after the structural fixes above.
    That may help, but it should not be expected to change the order of
    magnitude by itself.

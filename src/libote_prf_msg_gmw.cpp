@@ -657,8 +657,7 @@ namespace
     uint32_t configured_setup_parallelism()
     {
         const uint32_t hardware_threads = std::thread::hardware_concurrency();
-        const uint32_t default_threads =
-            hardware_threads == 0 ? 1u : std::min<uint32_t>(8u, hardware_threads);
+        const uint32_t default_threads = hardware_threads == 0 ? 1u : hardware_threads;
 
         const char* raw = std::getenv("SHRINCS_LIBOTE_SETUP_THREADS");
         if (raw == nullptr || *raw == '\0')
