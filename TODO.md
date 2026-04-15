@@ -1073,7 +1073,7 @@ Follow-up:
   explicitly or optimize the stateless setup/sign cost first;
 - keep `SHRINCS_L` as the completed full-mode PoC milestone for now.
 
-Current timing summary:
+Current local timing summary:
 
 | Paramset | Mode | Setup time | Sign time | Notes |
 | --- | --- | ---: | ---: | --- |
@@ -1083,6 +1083,50 @@ Current timing summary:
 | `SHRINCS_B` | `stateful_only` | about `3.93 min` | about `225 ms` | truncated-capacity mode with `Q_cap = 16`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `full` | about `6.24 min` | not completed | reduced setup only at `stateful_q_range=1`, `top_xmss_leaf_range=1`, `SHRINCS_LIBOTE_SETUP_THREADS=16` |
 | `SHRINCS_B` | `full` | about `13.93 h` | hours-scale | unreduced setup/sign estimate on the same 16-core host; not yet completed end to end |
+
+### 44. Run the stateful libOTe path over a real network
+
+Status update on 2026-04-14:
+
+- completed for the supported `stateful_only` slice using flake-built binaries
+  on a mixed `x86_64` / `aarch64` pair, the portable `mr` base-OT profile,
+  and the TLS-pinned remote triple-worker transport.
+
+Reason:
+
+- this proves the current stateful MPC path is not limited to one-process local
+  sockets;
+- it also flushes out hidden portability assumptions because the worker side is
+  not the same architecture as the coordinator side;
+- the real-network numbers now sit beside the local-simulator baseline instead
+  of being inferred from it.
+
+Validation:
+
+- the active build trees used for the measurements were checked against the
+  local committed transport code before the long runs were accepted;
+- a bad pinned peer certificate failed closed before the MPC session ran, and
+  the worker kept serving after that failed handshake;
+- `SHRINCS_L` `stateful_only` full-range setup -> sign -> verify passed over
+  the real network;
+- `SHRINCS_B` `stateful_only` with `Q_cap = 16` setup -> sign -> verify passed
+  over the real network.
+
+Follow-up:
+
+- the supported real-network slice is still the simulator path with Beaver
+  triple generation moved to a separate TLS-backed worker process; it is not
+  yet a fully split two-party runtime;
+- keep these numbers separate from the local timing table above;
+- if a better real-network `SHRINCS_B` result matters, the next work is
+  transport or backend performance, not a stateful correctness fix.
+
+Real-network timing summary:
+
+| Paramset | Mode | Setup time | Sign time | Verify | Notes |
+| --- | --- | ---: | ---: | --- | --- |
+| `SHRINCS_L` | `stateful_only` | about `64.32 min` | about `5.12 s` | `valid=true` | full-range setup, portable `mr` profile, TLS-pinned remote triple workers, `16` setup threads |
+| `SHRINCS_B` | `stateful_only` | about `1.71 h` | about `1.70 s` | `valid=true` | `Q_cap = 16`, portable `mr` profile, TLS-pinned remote triple workers, `16` setup threads |
 
 ## High-Priority Correctness Bugs
 
