@@ -1639,6 +1639,63 @@ Practical next step:
   distributed backend that preserves the split-key property without paying one
   authenticated exchange per nonlinear circuit depth level.
 
+### 63. Finish the real one-shot two-signer `stateful_only` flow
+
+Status:
+
+- still open;
+- the old standalone plan notes for this branch have been folded into TODO,
+  because the remaining work is now well understood and mostly blocked on the
+  backend choice.
+
+What remains once the backend issue is solved:
+
+- keep the operator-approved one-shot model:
+  - explicit message and `q` on both signers for signing;
+  - explicit capacity parameters for setup;
+  - local exclusive lock held for the whole invocation;
+- complete the role-local distributed `prf_msg` path as the first live MPC
+  kernel used by the one-shot signer;
+- finish the one-shot distributed sign flow so both sides:
+  - reserve the same `q`;
+  - bind the same transcript;
+  - print the same verifier-compatible signature;
+  - advance or burn the same watermark state;
+- finish the one-shot distributed setup flow so both sides:
+  - sample local shares only on their own machines;
+  - commit and open consistently;
+  - print the same verifier-compatible public key;
+  - persist only split public/private state;
+- run the manual end-to-end validation:
+  - two-machine setup;
+  - two-machine sign;
+  - normal verifier accepts the resulting signature under the printed public
+    key;
+- add the remaining adversarial/operator-facing coverage:
+  - wrong pinned cert;
+  - mismatched operation kind;
+  - mismatched message;
+  - mismatched `q`;
+  - local `q <= watermark_q` rejection;
+  - crash or abort after reservation burns `q`;
+  - concurrent local invocations are blocked by the lock;
+- publish the first real one-shot timing numbers for:
+  - `SHRINCS_L stateful_only`;
+  - `SHRINCS_B stateful_only` with `Q_cap = 16`.
+
+Backend directions worth considering:
+
+- keep the split-key one-shot operator flow, but replace the current
+  per-level-interactive SHA-256 / GMW evaluator with a lower-round design;
+- evaluate a garbled-circuit style SHA backend similar in spirit to
+  `/home/user/mpc/sha2pc`, since that family trades large one-shot payloads
+  for a fixed small number of rounds;
+- if a backend swap is considered, preserve the required target properties:
+  - dealerless `2-of-2`;
+  - malicious security with abort;
+  - PQ-friendly OT/base-OT story;
+  - no single signer can finish setup or sign alone.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks
