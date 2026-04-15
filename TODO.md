@@ -940,6 +940,19 @@ Follow-up:
   packaging and deciding whether this fallback cost needs optimization before
   CI.
 
+High-severity follow-up:
+
+- revisit the stateless `public_prf` / fresh-`R` design before treating the
+  current `full` stateless fallback as a final scheme direction;
+- today the fallback derives a fresh per-signature public replacement for
+  `sk_prf`, so repeated signing attempts on the same message can produce
+  different `R` values and therefore consume different FORS one-time material
+  than a deterministic long-term common secret would;
+- preferred direction: replace that fresh per-signature public replacement with
+  a long-term jointly derived secret for the stateless `R` path so the same
+  message maps to the same `R` while still preventing unilateral bias by one
+  signer.
+
 ### 41. Use signature-shaped share-derived auth material for stateless signing
 
 Status update on 2026-04-13:
