@@ -1553,6 +1553,102 @@ TEST(MPCPersistenceTest, SaveLoadSimulatorSetupRoundTrip) {
     std::filesystem::remove_all(workdir);
 }
 
+TEST(MPCPersistenceTest, SaveLoadSplitSignerSetupRoundTrip) {
+    auto workdir = std::filesystem::temp_directory_path() /
+        ("mpc-split-" + std::to_string(::getpid()) + "-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto party0_log = (workdir / "party0.log").string();
+    auto party1_log = (workdir / "party1.log").string();
+    auto public_dir = workdir / "public";
+    auto party0_dir = workdir / "party0";
+    auto party1_dir = workdir / "party1";
+
+    auto setup = MPC::simulate_local_setup(
+        party0_log,
+        party1_log,
+        MPC::LocalSimulatorMode::STATEFUL_ONLY,
+        7u);
+    MPC::save_split_local_simulator_setup(
+        public_dir.string(),
+        party0_dir.string(),
+        party1_dir.string(),
+        setup);
+
+    auto shared = MPC::load_shared_public_setup(public_dir.string());
+    auto signer0 = MPC::load_local_signer_setup(
+        public_dir.string(),
+        party0_dir.string());
+    auto signer1 = MPC::load_local_signer_setup(
+        public_dir.string(),
+        party1_dir.string());
+
+    EXPECT_EQ(shared.key_id, setup.key_id);
+    EXPECT_EQ(shared.mode, MPC::LocalSimulatorMode::STATEFUL_ONLY);
+    EXPECT_EQ(shared.max_stateful_q, 7u);
+    EXPECT_EQ(shared.public_artifacts.pk.seed, setup.public_artifacts.pk.seed);
+    EXPECT_EQ(shared.public_artifacts.pk.root, setup.public_artifacts.pk.root);
+    EXPECT_EQ(shared.public_artifacts.sl, setup.public_artifacts.sl);
+    EXPECT_EQ(signer0.shared.key_id, setup.key_id);
+    EXPECT_EQ(signer1.shared.key_id, setup.key_id);
+    EXPECT_EQ(signer0.local.party_index, 0u);
+    EXPECT_EQ(signer1.local.party_index, 1u);
+    EXPECT_EQ(
+        signer0.local.stateful_chain_cache_share,
+        setup.party0.stateful_chain_cache_share);
+    EXPECT_EQ(
+        signer1.local.stateful_chain_cache_share,
+        setup.party1.stateful_chain_cache_share);
+    EXPECT_EQ(
+        signer0.local.secret_shares.wots_start_share_seed,
+        setup.party0.secret_shares.wots_start_share_seed);
+    EXPECT_EQ(
+        signer1.local.secret_shares.wots_start_share_seed,
+        setup.party1.secret_shares.wots_start_share_seed);
+
+    auto inspect = MPC::local_signer_setup_inspect(
+        public_dir.string(),
+        party0_dir.string());
+    EXPECT_NE(inspect.find("party_index=0"), std::string::npos);
+    EXPECT_NE(inspect.find("max_stateful_q=7"), std::string::npos);
+    EXPECT_NE(inspect.find("next_q=1"), std::string::npos);
+
+    std::filesystem::remove_all(workdir);
+}
+
+TEST(MPCPersistenceTest, SplitSignerSetupRejectsMismatchedKeyId) {
+    auto workdir = std::filesystem::temp_directory_path() /
+        ("mpc-split-mismatch-" + std::to_string(::getpid()) + "-" +
+         std::to_string(
+             std::chrono::steady_clock::now().time_since_epoch().count()));
+    auto party0_log = (workdir / "party0.log").string();
+    auto party1_log = (workdir / "party1.log").string();
+    auto public_dir = workdir / "public";
+    auto party0_dir = workdir / "party0";
+
+    auto setup = MPC::simulate_local_setup(
+        party0_log,
+        party1_log,
+        MPC::LocalSimulatorMode::STATEFUL_ONLY,
+        3u);
+    MPC::save_shared_public_setup(public_dir.string(), setup);
+    MPC::save_local_signer_private_state(party0_dir.string(), setup, 0u);
+
+    {
+        std::ofstream out(party0_dir / "key_id.txt");
+        ASSERT_TRUE(out.is_open());
+        out << "deadbeef\n";
+    }
+
+    EXPECT_THROW(
+        (void)MPC::load_local_signer_setup(
+            public_dir.string(),
+            party0_dir.string()),
+        std::runtime_error);
+
+    std::filesystem::remove_all(workdir);
+}
+
 TEST(SHRINCSTest, StatefulSignVerify) {
     PublicKey pk = PublicKey();
     SecretKey sk = SecretKey();

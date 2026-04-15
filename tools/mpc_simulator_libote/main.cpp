@@ -35,7 +35,10 @@ namespace
         std::cerr << "Usage:\n";
         std::cerr << "  mpc_simulator_libote setup <directory> [stateful_only|full] [max_stateful_q]\n";
         std::cerr << "  mpc_simulator_libote setup <directory> [max_stateful_q]\n";
+        std::cerr << "  mpc_simulator_libote setup-split <public-dir> <party0-dir> <party1-dir> [stateful_only|full] [max_stateful_q]\n";
         std::cerr << "  mpc_simulator_libote inspect <directory>\n";
+        std::cerr << "  mpc_simulator_libote inspect-public <public-dir>\n";
+        std::cerr << "  mpc_simulator_libote inspect-signer <public-dir> <private-dir>\n";
         std::cerr << "  mpc_simulator_libote sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote sign-stateless <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator_libote verify <directory> <message-hex> <signature-hex>\n";
@@ -63,6 +66,25 @@ namespace
         std::filesystem::remove(directory / "party1.log");
         std::filesystem::remove(directory / "party0.stateless.log");
         std::filesystem::remove(directory / "party1.stateless.log");
+    }
+
+    void clear_existing_shared_public_files(
+        const std::filesystem::path& directory)
+    {
+        std::filesystem::remove(directory / "public.bin");
+        std::filesystem::remove(directory / "mode.txt");
+        std::filesystem::remove(directory / "max_stateful_q.txt");
+        std::filesystem::remove(directory / "key_id.txt");
+    }
+
+    void clear_existing_signer_private_files(
+        const std::filesystem::path& directory)
+    {
+        std::filesystem::remove(directory / "private.bin");
+        std::filesystem::remove(directory / "party_index.txt");
+        std::filesystem::remove(directory / "key_id.txt");
+        std::filesystem::remove(directory / "stateful.log");
+        std::filesystem::remove(directory / "stateless.log");
     }
 
     std::array<unsigned char, R_LEN> prf_msg_reference(
@@ -215,6 +237,85 @@ int main(int argc, char** argv)
             return 0;
         }
 
+        if (command == "setup-split")
+        {
+            if (argc < 5 || argc > 7)
+            {
+                print_usage();
+                return 1;
+            }
+
+            auto kernels = require_libote_backend();
+            const std::filesystem::path public_directory = argv[2];
+            const std::filesystem::path party0_directory = argv[3];
+            const std::filesystem::path party1_directory = argv[4];
+            auto mode = MPC::LocalSimulatorMode::STATEFUL_ONLY;
+            uint32_t max_stateful_q = HSF + 1;
+            if (argc >= 6)
+            {
+                try
+                {
+                    mode = MPC::parse_local_simulator_mode(argv[5]);
+                    if (argc == 7)
+                    {
+                        max_stateful_q = parse_max_stateful_q(argv[6]);
+                    }
+                }
+                catch (const std::runtime_error&)
+                {
+                    if (argc != 6)
+                    {
+                        throw;
+                    }
+                    max_stateful_q = parse_max_stateful_q(argv[5]);
+                }
+            }
+
+            std::filesystem::create_directories(public_directory);
+            std::filesystem::create_directories(party0_directory);
+            std::filesystem::create_directories(party1_directory);
+            clear_existing_shared_public_files(public_directory);
+            clear_existing_signer_private_files(party0_directory);
+            clear_existing_signer_private_files(party1_directory);
+            const auto import_party0_log =
+                (party0_directory / "import-party0.log").string();
+            const auto import_party1_log =
+                (party1_directory / "import-party1.log").string();
+            std::filesystem::remove(import_party0_log);
+            std::filesystem::remove(import_party1_log);
+            std::filesystem::remove(import_party0_log + ".stateless");
+            std::filesystem::remove(import_party1_log + ".stateless");
+
+            auto setup = MPC::simulate_local_setup(
+                import_party0_log,
+                import_party1_log,
+                mode,
+                max_stateful_q,
+                *kernels);
+            std::filesystem::remove(import_party0_log);
+            std::filesystem::remove(import_party1_log);
+            std::filesystem::remove(import_party0_log + ".stateless");
+            std::filesystem::remove(import_party1_log + ".stateless");
+            MPC::save_split_local_simulator_setup(
+                public_directory.string(),
+                party0_directory.string(),
+                party1_directory.string(),
+                setup);
+
+            std::cout << "backend=SilentOtTriple_GMW\n";
+            std::cout << "public_directory=" << public_directory.string()
+                      << "\n";
+            std::cout << "party0_directory=" << party0_directory.string()
+                      << "\n";
+            std::cout << "party1_directory=" << party1_directory.string()
+                      << "\n";
+            std::cout << "mode="
+                      << MPC::local_simulator_mode_name(setup.mode) << "\n";
+            std::cout << "max_stateful_q=" << setup.max_stateful_q << "\n";
+            std::cout << "key_id=" << setup.key_id << "\n";
+            return 0;
+        }
+
         if (command == "inspect")
         {
             if (argc != 3)
@@ -225,6 +326,34 @@ int main(int argc, char** argv)
 
             std::cout << "backend=SilentOtTriple_GMW\n";
             std::cout << MPC::local_simulator_inspect(directory.string());
+            return 0;
+        }
+
+        if (command == "inspect-public")
+        {
+            if (argc != 3)
+            {
+                print_usage();
+                return 1;
+            }
+
+            std::cout << "backend=SilentOtTriple_GMW\n";
+            std::cout << MPC::shared_public_setup_inspect(directory.string());
+            return 0;
+        }
+
+        if (command == "inspect-signer")
+        {
+            if (argc != 4)
+            {
+                print_usage();
+                return 1;
+            }
+
+            std::cout << "backend=SilentOtTriple_GMW\n";
+            std::cout << MPC::local_signer_setup_inspect(
+                directory.string(),
+                argv[3]);
             return 0;
         }
 

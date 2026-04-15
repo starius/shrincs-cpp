@@ -1440,6 +1440,57 @@ Remaining follow-up:
 - keep the chosen `Q_cap` explicit anywhere the timing tables publish this
   mode, since it is intentionally not the full-capacity `SHRINCS_B` branch.
 
+## Real Two-Signer Stateful Work
+
+### 59. Split shared public setup from per-signer private state
+
+Status:
+
+- completed as the first implementation slice for the two-machine
+  `stateful_only` plan;
+- the repo now has a split persistence format:
+  - one shared public setup directory
+  - one signer-local private directory per party
+- the new split loaders validate that the private `key_id` matches the shared
+  public setup before combining them.
+
+What landed:
+
+- new shared-public and single-signer setup structs;
+- persistence helpers to save/load:
+  - shared public setup only
+  - one signer's private state only
+  - a split public/private pair as one local signer view
+- cleartext and libOTe simulator CLIs now expose:
+  - `setup-split`
+  - `inspect-public`
+  - `inspect-signer`
+- the older combined simulator bundle remains for the existing simulator tests
+  and flows, but it is no longer the only persisted format.
+
+Why it matters:
+
+- this is the first concrete cut away from the old assumption that the active
+  runtime must load both parties' private shares from one directory;
+- the next real-network stateful signer work can now target a single-signer
+  load path instead of starting from the simulator bundle shape.
+
+Validation:
+
+- `MPCPersistenceTest.*` passed after adding split round-trip coverage and a
+  mismatched-`key_id` rejection test;
+- the cleartext simulator frontend compiled and the new split commands
+  completed:
+  - `setup-split`
+  - `inspect-public`
+  - `inspect-signer`
+
+Next step:
+
+- refactor the active stateful runtime/session code so the supported real
+  network path no longer depends on `LocalSimulatorSetup` with both private
+  shares loaded in one process.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks

@@ -26,7 +26,10 @@ namespace
         std::cerr << "Usage:\n";
         std::cerr << "  mpc_simulator setup <directory> [stateful_only|full] [max_stateful_q]\n";
         std::cerr << "  mpc_simulator setup <directory> [max_stateful_q]\n";
+        std::cerr << "  mpc_simulator setup-split <public-dir> <party0-dir> <party1-dir> [stateful_only|full] [max_stateful_q]\n";
         std::cerr << "  mpc_simulator inspect <directory>\n";
+        std::cerr << "  mpc_simulator inspect-public <public-dir>\n";
+        std::cerr << "  mpc_simulator inspect-signer <public-dir> <private-dir>\n";
         std::cerr << "  mpc_simulator sign <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator sign-stateless <directory> <sid> <message-hex>\n";
         std::cerr << "  mpc_simulator verify <directory> <message-hex> <signature-hex>\n";
@@ -91,6 +94,79 @@ int main(int argc, char** argv)
             return 0;
         }
 
+        if (command == "setup-split")
+        {
+            if (argc < 5 || argc > 7)
+            {
+                print_usage();
+                return 1;
+            }
+
+            const std::filesystem::path public_directory = argv[2];
+            const std::filesystem::path party0_directory = argv[3];
+            const std::filesystem::path party1_directory = argv[4];
+            std::filesystem::create_directories(public_directory);
+            std::filesystem::create_directories(party0_directory);
+            std::filesystem::create_directories(party1_directory);
+            const auto import_party0_log =
+                (party0_directory / "import-party0.log").string();
+            const auto import_party1_log =
+                (party1_directory / "import-party1.log").string();
+            std::filesystem::remove(import_party0_log);
+            std::filesystem::remove(import_party1_log);
+            std::filesystem::remove(import_party0_log + ".stateless");
+            std::filesystem::remove(import_party1_log + ".stateless");
+
+            auto mode = MPC::LocalSimulatorMode::STATEFUL_ONLY;
+            uint32_t max_stateful_q = HSF + 1;
+            if (argc >= 6)
+            {
+                try
+                {
+                    mode = MPC::parse_local_simulator_mode(argv[5]);
+                    if (argc == 7)
+                    {
+                        max_stateful_q = parse_max_stateful_q(argv[6]);
+                    }
+                }
+                catch (const std::runtime_error&)
+                {
+                    if (argc != 6)
+                    {
+                        throw;
+                    }
+                    max_stateful_q = parse_max_stateful_q(argv[5]);
+                }
+            }
+
+            auto setup = MPC::simulate_local_setup(
+                import_party0_log,
+                import_party1_log,
+                mode,
+                max_stateful_q);
+            std::filesystem::remove(import_party0_log);
+            std::filesystem::remove(import_party1_log);
+            std::filesystem::remove(import_party0_log + ".stateless");
+            std::filesystem::remove(import_party1_log + ".stateless");
+            MPC::save_split_local_simulator_setup(
+                public_directory.string(),
+                party0_directory.string(),
+                party1_directory.string(),
+                setup);
+
+            std::cout << "public_directory=" << public_directory.string()
+                      << "\n";
+            std::cout << "party0_directory=" << party0_directory.string()
+                      << "\n";
+            std::cout << "party1_directory=" << party1_directory.string()
+                      << "\n";
+            std::cout << "mode="
+                      << MPC::local_simulator_mode_name(setup.mode) << "\n";
+            std::cout << "max_stateful_q=" << setup.max_stateful_q << "\n";
+            std::cout << "key_id=" << setup.key_id << "\n";
+            return 0;
+        }
+
         if (command == "inspect")
         {
             if (argc != 3)
@@ -100,6 +176,32 @@ int main(int argc, char** argv)
             }
 
             std::cout << MPC::local_simulator_inspect(directory);
+            return 0;
+        }
+
+        if (command == "inspect-public")
+        {
+            if (argc != 3)
+            {
+                print_usage();
+                return 1;
+            }
+
+            std::cout << MPC::shared_public_setup_inspect(directory);
+            return 0;
+        }
+
+        if (command == "inspect-signer")
+        {
+            if (argc != 4)
+            {
+                print_usage();
+                return 1;
+            }
+
+            std::cout << MPC::local_signer_setup_inspect(
+                directory,
+                argv[3]);
             return 0;
         }
 

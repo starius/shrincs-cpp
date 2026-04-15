@@ -50,6 +50,30 @@ namespace MPC
         LocalSimulatorSetupMetrics metrics;
     };
 
+    struct LocalSignerPrivateState
+    {
+        uint32_t party_index = 0;
+        std::string key_id;
+        DealerlessSecretShares secret_shares;
+        std::vector<unsigned char> stateful_chain_cache_share;
+        std::string state_log_path;
+        std::string stateless_log_path;
+    };
+
+    struct SharedPublicSetup
+    {
+        std::string key_id;
+        LocalSimulatorMode mode = LocalSimulatorMode::STATEFUL_ONLY;
+        uint32_t max_stateful_q = HSF + 1;
+        StatefulSetupArtifacts public_artifacts;
+    };
+
+    struct LocalSignerSetup
+    {
+        SharedPublicSetup shared;
+        LocalSignerPrivateState local;
+    };
+
     struct LocalSimulatorSignResult
     {
         std::vector<unsigned char> signature;
