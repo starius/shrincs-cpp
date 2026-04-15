@@ -456,11 +456,12 @@ namespace MPC
 
             std::vector<unsigned char> chain_values(L * N);
             xor_vectors(party0_chain_values, party1_chain_values, chain_values.data());
-            verify_stateful_signature_chain_values(
+            verify_stateful_signature_chain_value_shares(
                 setup.public_artifacts,
                 result.q,
                 result.msg_digits.data(),
-                chain_values.data());
+                party0_chain_values.data(),
+                party1_chain_values.data());
 
             unsigned char* sig = SHRINCS::shrincs_sign_stateful_from_precomputed(
                 message,

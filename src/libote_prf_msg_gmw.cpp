@@ -847,20 +847,34 @@ namespace
             for (uint32_t step = 0; step < W; ++step)
             {
                 const size_t local_offset = (static_cast<size_t>(chain) * W + step) * N;
-                std::array<unsigned char, N> clear_value{};
-                for (uint32_t i = 0; i < N; ++i)
-                {
-                    clear_value[i] =
-                        leaf_result.left_cache[local_offset + i] ^
-                        leaf_result.right_cache[local_offset + i];
-                }
-
-                const auto digest = MPC::sha3_256_digest(clear_value.data(), clear_value.size());
-                const size_t commitment_offset = MPC::stateful_chain_commitment_offset(q, chain, step);
+                const auto left_digest = MPC::sha3_256_digest(
+                    leaf_result.left_cache.data() + local_offset,
+                    N);
+                const auto right_digest = MPC::sha3_256_digest(
+                    leaf_result.right_cache.data() + local_offset,
+                    N);
+                const size_t left_offset =
+                    MPC::stateful_chain_share_commitment_offset(
+                        0,
+                        q,
+                        chain,
+                        step);
+                const size_t right_offset =
+                    MPC::stateful_chain_share_commitment_offset(
+                        1,
+                        q,
+                        chain,
+                        step);
                 std::copy(
-                    digest.begin(),
-                    digest.end(),
-                    public_material.stateful_chain_commitments.begin() + commitment_offset);
+                    left_digest.begin(),
+                    left_digest.end(),
+                    public_material.stateful_chain_commitments.begin() +
+                        left_offset);
+                std::copy(
+                    right_digest.begin(),
+                    right_digest.end(),
+                    public_material.stateful_chain_commitments.begin() +
+                        right_offset);
             }
         }
     }
@@ -899,6 +913,48 @@ namespace
         {
             throw std::runtime_error(
                 "libOTe stateful leaf endpoints mismatch for q=" + std::to_string(q));
+        }
+
+        for (uint32_t chain = 0; chain < L; ++chain)
+        {
+            for (uint32_t step = 0; step < W; ++step)
+            {
+                const size_t local_offset =
+                    (static_cast<size_t>(chain) * W + step) * N;
+                const auto left_digest = MPC::sha3_256_digest(
+                    leaf_result.left_cache.data() + local_offset,
+                    N);
+                const auto right_digest = MPC::sha3_256_digest(
+                    leaf_result.right_cache.data() + local_offset,
+                    N);
+                const size_t left_offset =
+                    MPC::stateful_chain_share_commitment_offset(
+                        0,
+                        q,
+                        chain,
+                        step);
+                const size_t right_offset =
+                    MPC::stateful_chain_share_commitment_offset(
+                        1,
+                        q,
+                        chain,
+                        step);
+                if (!std::equal(
+                        left_digest.begin(),
+                        left_digest.end(),
+                        public_material.stateful_chain_commitments.begin() +
+                            left_offset) ||
+                    !std::equal(
+                        right_digest.begin(),
+                        right_digest.end(),
+                        public_material.stateful_chain_commitments.begin() +
+                            right_offset))
+                {
+                    throw std::runtime_error(
+                        "libOTe stateful leaf share commitments mismatch for q=" +
+                        std::to_string(q));
+                }
+            }
         }
     }
 

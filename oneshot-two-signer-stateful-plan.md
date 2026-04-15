@@ -219,6 +219,36 @@ Signing must input:
 - one approved message;
 - one approved `q`.
 
+## Current Progress
+
+- the one-shot `sign` command is live end to end and keeps each signer on its
+  own private-state directory;
+- the stateful artifact format now uses per-share chain commitments, so split
+  setup no longer needs to publish commitments to reconstructed secret chain
+  values;
+- the one-shot `setup` command now exists and builds with:
+  - local secret-share sampling;
+  - TLS-pinned peer agreement on setup parameters;
+  - distributed stateful-chain cache-share generation;
+  - split public/private persistence output.
+
+## Current Blocker
+
+The remaining blocker is performance, not protocol shape.
+
+The current role-local distributed SHA-256 evaluator is good enough for the
+small online `prf_msg` kernel, but it is far too slow for the offline stateful
+setup batch. Even a tiny `stateful_only` setup still needs many distributed
+SHA-256 chain steps, so the new one-shot `setup` path is not yet practically
+validatable on the current backend.
+
+The next meaningful step is therefore backend work, not more CLI shaping:
+
+- either make the distributed SHA-256 / GMW layer much faster for large batch
+  setup work;
+- or replace it with a backend that preserves the split-key property while
+  handling the stateful setup batch efficiently.
+
 ## CLI Shape
 
 The first supported commands should be one-shot and explicit.

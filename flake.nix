@@ -23,6 +23,7 @@
           else "${opensslLib}/lib/libcrypto.so";
         shellStdenv =
           if pkgs ? gcc14Stdenv then pkgs.gcc14Stdenv else pkgs.stdenv;
+        shellCcBin = "${shellStdenv.cc}/bin";
       in {
         devShells.default = (pkgs.mkShell.override { stdenv = shellStdenv; }) {
           packages =
@@ -38,6 +39,7 @@
               gnumake
               gnused
               gtest
+              shellStdenv.cc
               libtool
               m4
               ninja
@@ -51,11 +53,11 @@
             ++ pkgs.lib.optionals (pkgs ? libsodium) [ pkgs.libsodium ]
             ++ pkgs.lib.optionals (pkgs ? liboqs) [ pkgs.liboqs ];
           shellHook = ''
-            export CC=cc
-            export CXX=c++
-            export AR=ar
-            export NM=nm
-            export RANLIB=ranlib
+            export CC='${shellCcBin}/cc'
+            export CXX='${shellCcBin}/c++'
+            export AR='${shellCcBin}/ar'
+            export NM='${shellCcBin}/nm'
+            export RANLIB='${shellCcBin}/ranlib'
             export OPENSSL_ROOT_DIR='${opensslDev}'
             export OPENSSL_INCLUDE_DIR='${opensslDev}/include'
             export OPENSSL_CRYPTO_LIBRARY='${opensslOutCryptoDir}'

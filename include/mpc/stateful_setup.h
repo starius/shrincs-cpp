@@ -33,11 +33,26 @@ namespace MPC
 
     size_t stateful_chain_cache_offset(uint32_t q, uint32_t chain, uint32_t step);
     size_t stateful_chain_commitment_offset(uint32_t q, uint32_t chain, uint32_t step);
+    size_t stateful_chain_share_commitment_offset(
+        uint32_t party_index,
+        uint32_t q,
+        uint32_t chain,
+        uint32_t step);
     size_t stateful_endpoint_offset(uint32_t q, uint32_t chain);
     size_t stateful_auth_cache_offset(uint32_t q);
     uint32_t stateful_auth_length(uint32_t q);
     void copy_stateful_signature_chain_values(const std::vector<unsigned char>& cache, uint32_t q, const unsigned char* msg_digits, unsigned char* out);
-    void verify_stateful_signature_chain_values(const StatefulSetupArtifacts& artifacts, uint32_t q, const unsigned char* msg_digits, const unsigned char* chain_values);
+    void fill_stateful_chain_share_commitments(
+        const std::vector<unsigned char>& share0_cache,
+        const std::vector<unsigned char>& share1_cache,
+        uint32_t max_stateful_q,
+        std::vector<unsigned char>& out);
+    void verify_stateful_signature_chain_value_shares(
+        const StatefulSetupArtifacts& artifacts,
+        uint32_t q,
+        const unsigned char* msg_digits,
+        const unsigned char* party0_chain_values,
+        const unsigned char* party1_chain_values);
     StatefulSetupPublicMaterial derive_stateful_setup_public_material(
         const unsigned char* sk_seed,
         const unsigned char* pk_seed,

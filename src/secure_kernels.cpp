@@ -36,6 +36,11 @@ namespace MPC
         {
             share1[i] = share0[i] ^ clear_cache[i];
         }
+        fill_stateful_chain_share_commitments(
+            share0,
+            share1,
+            max_stateful_q,
+            public_material.stateful_chain_commitments);
 
         return public_material;
     }

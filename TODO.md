@@ -1581,6 +1581,47 @@ Required next design step:
   or swap to another backend that already supports one MPC role per signer
   machine during active evaluation.
 
+### 62. One-shot split signer now uses per-share stateful commitments
+
+Status:
+
+- completed and validated for the simulator and one-shot signing path.
+
+What landed:
+
+- stateful setup artifacts now publish commitments to each signer's revealed
+  chain-value share, not to the reconstructed clear chain value;
+- the cleartext and libOTe setup backends now populate those per-share
+  commitments consistently;
+- stateful sign verification now checks each revealed share against its own
+  public commitment before XOR-recombining into the clear WOTS chain value;
+- the one-shot signer path was updated to use the same verification rule.
+
+Why it matters:
+
+- a real split setup cannot safely publish commitments to the reconstructed
+  secret chain values without revealing them;
+- per-share commitments let setup remain split while preserving the existing
+  verifier-visible signature format;
+- this removes the main artifact-format blocker that prevented a real
+  two-signer setup path from existing at all.
+
+Validation:
+
+- targeted tests passed after the refactor:
+  - `MPCSetupTest.StatefulChainCommitmentsDetectTampering`
+  - `MPCKernelTest.CleartextOfflineBatchMatchesReference`
+  - `MPCPersistenceTest.SaveLoadSplitSignerSetupRoundTrip`
+
+Remaining blocker:
+
+- the one-shot `setup` command now exists and builds, but end-to-end setup is
+  still blocked by the cost of the current role-local distributed SHA-256
+  evaluator;
+- even a tiny `stateful_only` setup run still needs many distributed SHA-256
+  chain steps, and the current `prf_msg` kernel timing already shows that this
+  backend is too slow to finish a practical setup validation run.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks

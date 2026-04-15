@@ -687,10 +687,16 @@ TEST(MPCKernelTest, CleartextOfflineBatchMatchesReference) {
     for (size_t i = 0; i < share0.size(); i++) {
         recombined[i] = share0[i] ^ share1[i];
     }
+    std::vector<unsigned char> expected_commitments;
+    MPC::fill_stateful_chain_share_commitments(
+        share0,
+        share1,
+        HSF + 1,
+        expected_commitments);
 
     EXPECT_EQ(recombined, direct.stateful_chain_cache);
-    EXPECT_EQ(public_material.stateful_chain_commitments, direct.stateful_chain_commitments);
-    EXPECT_EQ(assembled.stateful_chain_commitments, direct.stateful_chain_commitments);
+    EXPECT_EQ(public_material.stateful_chain_commitments, expected_commitments);
+    EXPECT_EQ(assembled.stateful_chain_commitments, expected_commitments);
     EXPECT_EQ(assembled.stateful_leaves, direct.stateful_leaves);
     EXPECT_EQ(assembled.stateful_auth_cache, direct.stateful_auth_cache);
     EXPECT_EQ(assembled.top_stateless_leaves, direct.top_stateless_leaves);
@@ -1076,12 +1082,38 @@ TEST(MPCSetupTest, StatefulChainCommitmentsDetectTampering) {
     uint32_t ctr;
     WOTS_C::wots_prepare_signature_inputs(message.data(), message.size(), r, pk.seed.data(), pk.root.data(), adrs.data(), q, true, false, digest, &ctr, msg_digits);
 
-    unsigned char chain_values[L * N];
-    MPC::copy_stateful_signature_chain_values(artifacts.stateful_chain_cache, q, msg_digits, chain_values);
-    EXPECT_NO_THROW(MPC::verify_stateful_signature_chain_values(artifacts, q, msg_digits, chain_values));
+    std::vector<unsigned char> zero_share(artifacts.stateful_chain_cache.size(), 0);
+    artifacts.stateful_chain_commitments.clear();
+    MPC::fill_stateful_chain_share_commitments(
+        artifacts.stateful_chain_cache,
+        zero_share,
+        HSF + 1,
+        artifacts.stateful_chain_commitments);
 
-    chain_values[0] ^= 0x01;
-    EXPECT_THROW(MPC::verify_stateful_signature_chain_values(artifacts, q, msg_digits, chain_values), std::runtime_error);
+    unsigned char party0_chain_values[L * N];
+    unsigned char party1_chain_values[L * N]{};
+    MPC::copy_stateful_signature_chain_values(
+        artifacts.stateful_chain_cache,
+        q,
+        msg_digits,
+        party0_chain_values);
+    EXPECT_NO_THROW(
+        MPC::verify_stateful_signature_chain_value_shares(
+            artifacts,
+            q,
+            msg_digits,
+            party0_chain_values,
+            party1_chain_values));
+
+    party0_chain_values[0] ^= 0x01;
+    EXPECT_THROW(
+        MPC::verify_stateful_signature_chain_value_shares(
+            artifacts,
+            q,
+            msg_digits,
+            party0_chain_values,
+            party1_chain_values),
+        std::runtime_error);
 }
 
 TEST(MPCSetupTest, PublicAssemblyMatchesDirectDerivation) {

@@ -18,7 +18,7 @@ namespace MPC
         inline constexpr size_t CHAIN_CACHE_SHARE_SIZE =
             static_cast<size_t>(HSF + 1) * L * W * N;
         inline constexpr size_t CHAIN_COMMITMENTS_SIZE =
-            static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN;
+            2 * static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN;
         inline constexpr size_t STATEFUL_LEAVES_SIZE =
             static_cast<size_t>(HSF + 1) * N;
         inline constexpr size_t STATEFUL_AUTH_CACHE_SIZE =

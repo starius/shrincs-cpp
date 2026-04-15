@@ -10,6 +10,16 @@ namespace MPC
 {
     namespace
     {
+        size_t stateful_chain_commitment_count()
+        {
+            return static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN;
+        }
+
+        size_t stateful_chain_share_commitment_count()
+        {
+            return 2 * stateful_chain_commitment_count();
+        }
+
         void validate_max_stateful_q(uint32_t max_stateful_q)
         {
             if (max_stateful_q < 1 || max_stateful_q > HSF + 1)
@@ -35,6 +45,48 @@ namespace MPC
             for (size_t i = 0; i < len; ++i)
             {
                 out[i] = lhs[i] ^ rhs[i];
+            }
+        }
+
+        void populate_stateful_chain_share_commitments(
+            const unsigned char* share_cache,
+            uint32_t party_index,
+            uint32_t max_stateful_q,
+            std::vector<unsigned char>& out)
+        {
+            if (party_index > 1)
+            {
+                throw std::runtime_error("Invalid party index");
+            }
+            if (out.size() != stateful_chain_share_commitment_count())
+            {
+                throw std::runtime_error(
+                    "Unexpected stateful share-commitment size");
+            }
+
+            for (uint32_t q = 1; q <= max_stateful_q; ++q)
+            {
+                for (uint32_t chain = 0; chain < L; ++chain)
+                {
+                    for (uint32_t step = 0; step < W; ++step)
+                    {
+                        const size_t cache_offset =
+                            stateful_chain_cache_offset(q, chain, step);
+                        const auto digest = sha3_256_digest(
+                            share_cache + cache_offset,
+                            N);
+                        const size_t commitment_offset =
+                            stateful_chain_share_commitment_offset(
+                                party_index,
+                                q,
+                                chain,
+                                step);
+                        memcpy(
+                            out.data() + commitment_offset,
+                            digest.data(),
+                            digest.size());
+                    }
+                }
             }
         }
 
@@ -101,19 +153,6 @@ namespace MPC
 
                 for (uint32_t i = 0; i < L; i++)
                 {
-                    for (uint32_t step = 0; step < W; step++)
-                    {
-                        const size_t cache_offset = stateful_chain_cache_offset(q, i, step);
-                        const auto digest = sha3_256_digest(
-                            stateful_chain_cache.data() + cache_offset,
-                            N);
-                        memcpy(
-                            public_material.stateful_chain_commitments.data() +
-                                stateful_chain_commitment_offset(q, i, step),
-                            digest.data(),
-                            digest.size());
-                    }
-
                     const size_t endpoint_offset = stateful_chain_cache_offset(
                         q,
                         i,
@@ -131,6 +170,13 @@ namespace MPC
             }
 
             delete[] adrs;
+
+            std::vector<unsigned char> zero_share(stateful_chain_cache.size(), 0);
+            fill_stateful_chain_share_commitments(
+                stateful_chain_cache,
+                zero_share,
+                max_stateful_q,
+                public_material.stateful_chain_commitments);
 
             if (stateful_chain_cache_out != nullptr)
             {
@@ -238,7 +284,7 @@ namespace MPC
             validate_max_stateful_q(max_stateful_q);
 
             if (public_material.stateful_chain_commitments.size() !=
-                    static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN ||
+                    stateful_chain_share_commitment_count() ||
                 public_material.stateful_endpoints.size() !=
                     static_cast<size_t>(HSF + 1) * L * N)
             {
@@ -454,7 +500,7 @@ namespace MPC
 
     StatefulSetupArtifacts::StatefulSetupArtifacts()
         : stateful_chain_cache((HSF + 1) * L * W * N),
-          stateful_chain_commitments((HSF + 1) * L * W * TRANSCRIPT_HASH_LEN),
+          stateful_chain_commitments(stateful_chain_share_commitment_count()),
           stateful_leaves((HSF + 1) * N),
           stateful_auth_cache((HSF + 1) * HSF * N),
           top_stateless_leaves((1u << H_PRIME) * N),
@@ -465,7 +511,7 @@ namespace MPC
     }
 
     StatefulSetupPublicMaterial::StatefulSetupPublicMaterial()
-        : stateful_chain_commitments((HSF + 1) * L * W * TRANSCRIPT_HASH_LEN),
+        : stateful_chain_commitments(stateful_chain_share_commitment_count()),
           stateful_endpoints((HSF + 1) * L * N)
     {
     }
@@ -500,6 +546,22 @@ namespace MPC
         }
 
         return (((static_cast<size_t>(q) - 1) * L + chain) * W + step) * TRANSCRIPT_HASH_LEN;
+    }
+
+    size_t stateful_chain_share_commitment_offset(
+        uint32_t party_index,
+        uint32_t q,
+        uint32_t chain,
+        uint32_t step)
+    {
+        if (party_index > 1)
+        {
+            throw std::runtime_error("Invalid party index");
+        }
+
+        return static_cast<size_t>(party_index) *
+                   stateful_chain_commitment_count() +
+               stateful_chain_commitment_offset(q, chain, step);
     }
 
     size_t stateful_endpoint_offset(uint32_t q, uint32_t chain)
@@ -545,11 +607,45 @@ namespace MPC
         }
     }
 
-    void verify_stateful_signature_chain_values(const StatefulSetupArtifacts& artifacts, uint32_t q, const unsigned char* msg_digits, const unsigned char* chain_values)
+    void fill_stateful_chain_share_commitments(
+        const std::vector<unsigned char>& share0_cache,
+        const std::vector<unsigned char>& share1_cache,
+        uint32_t max_stateful_q,
+        std::vector<unsigned char>& out)
     {
-        if (artifacts.stateful_chain_commitments.size() != static_cast<size_t>(HSF + 1) * L * W * TRANSCRIPT_HASH_LEN)
+        validate_max_stateful_q(max_stateful_q);
+
+        if (share0_cache.size() != static_cast<size_t>(HSF + 1) * L * W * N ||
+            share1_cache.size() != static_cast<size_t>(HSF + 1) * L * W * N)
         {
-            throw std::runtime_error("Unexpected stateful chain-commitment size");
+            throw std::runtime_error(
+                "Unexpected stateful chain-cache share size");
+        }
+        out.assign(stateful_chain_share_commitment_count(), 0);
+        populate_stateful_chain_share_commitments(
+            share0_cache.data(),
+            0,
+            max_stateful_q,
+            out);
+        populate_stateful_chain_share_commitments(
+            share1_cache.data(),
+            1,
+            max_stateful_q,
+            out);
+    }
+
+    void verify_stateful_signature_chain_value_shares(
+        const StatefulSetupArtifacts& artifacts,
+        uint32_t q,
+        const unsigned char* msg_digits,
+        const unsigned char* party0_chain_values,
+        const unsigned char* party1_chain_values)
+    {
+        if (artifacts.stateful_chain_commitments.size() !=
+            stateful_chain_share_commitment_count())
+        {
+            throw std::runtime_error(
+                "Unexpected stateful chain-share commitment size");
         }
 
         for (uint32_t i = 0; i < L; i++)
@@ -559,11 +655,39 @@ namespace MPC
                 throw std::runtime_error("Invalid WOTS message digit");
             }
 
-            auto digest = sha3_256_digest(chain_values + i * N, N);
-            size_t commitment_offset = stateful_chain_commitment_offset(q, i, msg_digits[i]);
-            if (memcmp(digest.data(), artifacts.stateful_chain_commitments.data() + commitment_offset, TRANSCRIPT_HASH_LEN) != 0)
+            const auto party0_digest =
+                sha3_256_digest(party0_chain_values + i * N, N);
+            const auto party1_digest =
+                sha3_256_digest(party1_chain_values + i * N, N);
+            const size_t party0_offset =
+                stateful_chain_share_commitment_offset(
+                    0,
+                    q,
+                    i,
+                    msg_digits[i]);
+            const size_t party1_offset =
+                stateful_chain_share_commitment_offset(
+                    1,
+                    q,
+                    i,
+                    msg_digits[i]);
+            if (memcmp(
+                    party0_digest.data(),
+                    artifacts.stateful_chain_commitments.data() +
+                        party0_offset,
+                    TRANSCRIPT_HASH_LEN) != 0)
             {
-                throw std::runtime_error("Stateful chain-value commitment mismatch");
+                throw std::runtime_error(
+                    "Stateful party0 chain-share commitment mismatch");
+            }
+            if (memcmp(
+                    party1_digest.data(),
+                    artifacts.stateful_chain_commitments.data() +
+                        party1_offset,
+                    TRANSCRIPT_HASH_LEN) != 0)
+            {
+                throw std::runtime_error(
+                    "Stateful party1 chain-share commitment mismatch");
             }
         }
     }
