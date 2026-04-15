@@ -2346,6 +2346,83 @@ Two-track approach:
 
 Do not start with Track B. It is too early.
 
+### Real-Network Round-Trip Observation
+
+The current role-local SHA-256 / GMW backend is the first place where the
+"simulator versus real network" gap becomes impossible to ignore.
+
+The core issue is not just raw compute. It is the interaction pattern.
+
+In the current distributed SHA-256 evaluator:
+
+- the SHA-256 circuit is levelized by AND-depth;
+- one authenticated opening exchange happens per nonlinear circuit level;
+- future openings cannot be sent in advance, because the values opened at the
+  next level depend on the wire shares produced by the previous nonlinear
+  level.
+
+This means batching helps only partially:
+
+- we can batch many independent jobs into one SHA call;
+- we can batch all nonlinear gates within one level into one opening exchange;
+- we cannot remove the need for one exchange per nonlinear depth level without
+  changing the backend family or the circuit itself.
+
+The current two-block SHA-256 circuit has at least about `480` nonlinear
+levels in the live traces. So with a modest real-network RTT of about
+`25 ms`, the latency floor for one two-block SHA-256 call is already at least:
+
+- `480 * 25 ms = 12 s`
+
+before counting local compute, packing, TLS, triple expansion, or queueing.
+
+That immediately implies rough lower bounds for one WOTS hash chain:
+
+- `SHRINCS_L`: `W - 1 = 3`, so at least about `36 s`
+- `SHRINCS_B`: `W - 1 = 255`, so at least about `51 min`
+
+This explains why the real two-signer setup path becomes impractical even
+though the local-simulator PoC looked workable: local simulation hides the
+round-trip floor, while real network execution exposes it.
+
+### Consequence For Backend Choice
+
+This is not proof that "real MPC is too slow". It is evidence that the current
+backend shape is too interactive for SHA-256-heavy work over nontrivial RTT.
+
+So the practical backend options are:
+
+- keep the current GMW-style backend only for very small online kernels such as
+  `PRF_msg`;
+- redesign the SHA backend to have much lower interactive depth;
+- or switch to a backend family whose online phase has a fixed small number of
+  rounds.
+
+The most promising direction is a malicious-secure garbled-circuit style SHA
+backend with a PQ-friendly OT layer.
+
+Why this looks promising:
+
+- SHA-256 is naturally a Boolean-circuit workload;
+- garbled-circuit style protocols trade many tiny round trips for a few larger
+  messages;
+- this attacks exactly the currently observed bottleneck.
+
+There is already a useful local reference point for this design style: a small
+two-party SHA prototype using explicit protocol rounds and large up-front
+payloads rather than one exchange per nonlinear level. That prototype is not
+PQ and not malicious-ready, so it is not directly reusable as the final
+backend. But it demonstrates the right latency shape.
+
+So the concrete recommendation is:
+
+- do not expect more batching inside the current per-level GMW evaluator to fix
+  the setup problem by itself;
+- if real two-signer stateful setup remains a goal, plan for either:
+  - a much lower-depth SHA circuit plus a lower-round Boolean MPC backend, or
+  - a backend swap to a malicious low-round garbling approach while preserving
+    PQ-secure OT / base-OT assumptions.
+
 ## Phase 9: Only Then Decide About Full Stateless Thresholding
 
 After phase-1 success or failure, revisit:
