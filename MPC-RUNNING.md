@@ -64,6 +64,29 @@ libOTe / cryptoTools configuration and installs into profile-suffixed prefixes:
 - `.deps/libote-silent-mr`
 - `.deps/libote-mr`
 
+You can also control CPU acceleration separately from the base-OT protocol:
+
+```bash
+export SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=auto
+export SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=portable
+export SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=x86
+export SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=arm
+```
+
+Default behavior:
+
+- `auto` keeps one shared wire protocol choice while enabling the host-local
+  acceleration path when available;
+- `portable` disables the ISA-specific fast paths;
+- `x86` and `arm` force the corresponding host-local acceleration profile and
+  fail on the wrong architecture.
+
+The install prefixes include the CPU-acceleration suffix only when it is set
+away from `auto`, for example:
+
+- `.deps/libote-silent-mr-portable`
+- `.deps/libote-mr-arm`
+
 ## First-Time Setup
 
 From the repo root, inside `nix develop`:

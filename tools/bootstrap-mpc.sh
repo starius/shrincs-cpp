@@ -10,36 +10,8 @@ require_nix_develop
 
 PROFILE="$(shrincs_libote_base_ot_profile)"
 PREFIX_DIR="$(shrincs_libote_prefix)"
-
-case "${PROFILE}" in
-  mr_kyber)
-    BASE_OT_FLAGS=(
-      -DENABLE_MR=OFF
-      -DENABLE_MR_KYBER=ON
-      -DENABLE_SODIUM=OFF
-      -DFETCH_SODIUM=OFF
-      -DENABLE_RELIC=OFF
-      -DFETCH_RELIC=OFF
-    )
-    ;;
-  mr)
-    BASE_OT_FLAGS=(
-      -DENABLE_MR=ON
-      -DENABLE_MR_KYBER=OFF
-      -DENABLE_SODIUM=ON
-      -DFETCH_SODIUM=ON
-      -DENABLE_RELIC=OFF
-      -DFETCH_RELIC=OFF
-      -DENABLE_SSE=OFF
-      -DENABLE_AVX=OFF
-      -DENABLE_AVX2=OFF
-      -DENABLE_AVX512=OFF
-      -DENABLE_BMI2=OFF
-      -DENABLE_PORTABLE_AES=ON
-      -DENABLE_ARM_AES=OFF
-    )
-    ;;
-esac
+mapfile -t BASE_OT_FLAGS < <(shrincs_libote_emit_base_ot_flags)
+mapfile -t CPU_ACCEL_FLAGS < <(shrincs_libote_emit_cpu_accel_flags)
 
 if [[ ! -d "${ROOT_DIR}/.sources/libOTe/.git" || ! -d "${ROOT_DIR}/.sources/liboqs/.git" ]]; then
   echo "Missing local sources. Run tools/fetch-mpc-sources.sh first." >&2
@@ -81,7 +53,8 @@ python3 build.py --par="${PARALLEL}" --install="${PREFIX_DIR}" \
   -DENABLE_TERNARY_DPF=OFF \
   -DENABLE_SPARSE_DPF=OFF \
   -DFETCH_BOOST=ON \
-  "${BASE_OT_FLAGS[@]}"
+  "${BASE_OT_FLAGS[@]}" \
+  "${CPU_ACCEL_FLAGS[@]}"
 
 if [[ -d "${PREFIX_DIR}/lib64/cmake" ]]; then
   mkdir -p "${PREFIX_DIR}/lib/cmake"

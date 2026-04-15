@@ -1302,6 +1302,23 @@ Current judgment:
   2. chunked multi-leaf batching;
   3. buffer reuse;
   4. then remeasure `top_stateless_wots_ms` and
+
+### Real-network performance refactors to test next
+
+- split the current libOTe configuration into two independent knobs:
+  - OT protocol profile, such as `mr` vs `mr_kyber`;
+  - CPU acceleration profile, such as `auto`, `portable`, `x86`, or `arm`;
+- keep same-protocol mixed-architecture runs wire-compatible while still
+  allowing host-local acceleration on each side;
+- rerun a same-architecture `x86_64` -> `x86_64` real-network baseline under
+  `mr_kyber` to isolate transport overhead from the portable mixed-arch
+  slowdown;
+- rerun a mixed-architecture `mr` baseline with host-local acceleration
+  restored on both sides to separate protocol cost from the previous
+  all-portable build policy;
+- if the network gap remains large after that split, prioritize larger
+  multi-leaf and multi-triple batches before trying lower-level transport
+  changes.
      `xmss_layer0_subtree_build_ms`;
 - if those still leave `SHRINCS_B` full mode impractical, then revisit:
   - scheme-level changes such as non-uniform stateless heights, or

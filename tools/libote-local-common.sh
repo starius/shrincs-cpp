@@ -31,15 +31,48 @@ shrincs_libote_base_ot_profile() {
   esac
 }
 
-shrincs_libote_profile_suffix() {
-  case "$(shrincs_libote_base_ot_profile)" in
-    mr_kyber)
-      printf '\n'
+shrincs_libote_cpu_accel_profile() {
+  local raw="${SHRINCS_LIBOTE_CPU_ACCEL_PROFILE:-auto}"
+  local lower
+
+  lower="$(printf '%s' "${raw}" | tr '[:upper:]' '[:lower:]')"
+  case "${lower}" in
+    auto|portable|x86|arm)
+      printf '%s\n' "${lower}"
       ;;
     *)
-      printf -- '-%s\n' "$(shrincs_libote_base_ot_profile)"
+      echo \
+        "SHRINCS_LIBOTE_CPU_ACCEL_PROFILE must be 'auto', 'portable'," \
+        "'x86', or 'arm'." >&2
+      exit 1
       ;;
   esac
+}
+
+shrincs_libote_variant_suffix() {
+  local suffix=""
+
+  case "$(shrincs_libote_base_ot_profile)" in
+    mr_kyber)
+      ;;
+    *)
+      suffix="-$(shrincs_libote_base_ot_profile)"
+      ;;
+  esac
+
+  case "$(shrincs_libote_cpu_accel_profile)" in
+    auto)
+      ;;
+    *)
+      suffix="${suffix}-$(shrincs_libote_cpu_accel_profile)"
+      ;;
+  esac
+
+  printf '%s\n' "${suffix}"
+}
+
+shrincs_libote_profile_suffix() {
+  shrincs_libote_variant_suffix
 }
 
 shrincs_libote_silent_prefix() {
@@ -52,6 +85,119 @@ shrincs_libote_prefix() {
   printf '%s/.deps/libote%s\n' \
     "${ROOT_DIR}" \
     "$(shrincs_libote_profile_suffix)"
+}
+
+shrincs_libote_emit_base_ot_flags() {
+  case "$(shrincs_libote_base_ot_profile)" in
+    mr_kyber)
+      cat <<'EOF'
+-DENABLE_MR=OFF
+-DENABLE_MR_KYBER=ON
+-DENABLE_SODIUM=OFF
+-DFETCH_SODIUM=OFF
+-DENABLE_RELIC=OFF
+-DFETCH_RELIC=OFF
+EOF
+      ;;
+    mr)
+      cat <<'EOF'
+-DENABLE_MR=ON
+-DENABLE_MR_KYBER=OFF
+-DENABLE_SODIUM=ON
+-DFETCH_SODIUM=ON
+-DENABLE_RELIC=OFF
+-DFETCH_RELIC=OFF
+EOF
+      ;;
+  esac
+}
+
+shrincs_libote_emit_cpu_accel_flags() {
+  local arch
+  arch="$(uname -m)"
+
+  case "$(shrincs_libote_cpu_accel_profile)" in
+    auto)
+      case "${arch}" in
+        x86_64|amd64)
+          cat <<'EOF'
+-DENABLE_PORTABLE_AES=OFF
+-DENABLE_ARM_AES=OFF
+EOF
+          ;;
+        aarch64|arm64)
+          cat <<'EOF'
+-DENABLE_SSE=OFF
+-DENABLE_AVX=OFF
+-DENABLE_AVX2=OFF
+-DENABLE_AVX512=OFF
+-DENABLE_BMI2=OFF
+-DENABLE_PORTABLE_AES=OFF
+-DENABLE_ARM_AES=ON
+EOF
+          ;;
+        *)
+          cat <<'EOF'
+-DENABLE_SSE=OFF
+-DENABLE_AVX=OFF
+-DENABLE_AVX2=OFF
+-DENABLE_AVX512=OFF
+-DENABLE_BMI2=OFF
+-DENABLE_PORTABLE_AES=ON
+-DENABLE_ARM_AES=OFF
+EOF
+          ;;
+      esac
+      ;;
+    portable)
+      cat <<'EOF'
+-DENABLE_SSE=OFF
+-DENABLE_AVX=OFF
+-DENABLE_AVX2=OFF
+-DENABLE_AVX512=OFF
+-DENABLE_BMI2=OFF
+-DENABLE_PORTABLE_AES=ON
+-DENABLE_ARM_AES=OFF
+EOF
+      ;;
+    x86)
+      case "${arch}" in
+        x86_64|amd64)
+          cat <<'EOF'
+-DENABLE_PORTABLE_AES=OFF
+-DENABLE_ARM_AES=OFF
+EOF
+          ;;
+        *)
+          echo \
+            "SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=x86 requires an x86_64 host." \
+            >&2
+          exit 1
+          ;;
+      esac
+      ;;
+    arm)
+      case "${arch}" in
+        aarch64|arm64)
+          cat <<'EOF'
+-DENABLE_SSE=OFF
+-DENABLE_AVX=OFF
+-DENABLE_AVX2=OFF
+-DENABLE_AVX512=OFF
+-DENABLE_BMI2=OFF
+-DENABLE_PORTABLE_AES=OFF
+-DENABLE_ARM_AES=ON
+EOF
+          ;;
+        *)
+          echo \
+            "SHRINCS_LIBOTE_CPU_ACCEL_PROFILE=arm requires an arm64 host." \
+            >&2
+          exit 1
+          ;;
+      esac
+      ;;
+  esac
 }
 
 shrincs_paramset() {
