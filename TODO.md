@@ -1091,6 +1091,9 @@ Status update on 2026-04-14:
 - completed for the supported `stateful_only` slice using flake-built binaries
   on a mixed `x86_64` / `aarch64` pair, the portable `mr` base-OT profile,
   and the TLS-pinned remote triple-worker transport.
+- completed for a second comparison point on 2026-04-14 using the same
+  TLS-pinned transport on an `x86_64` -> `x86_64` pair under the fast
+  `mr_kyber` profile with host-local acceleration left enabled on both sides.
 
 Reason:
 
@@ -1118,6 +1121,10 @@ Follow-up:
   triple generation moved to a separate TLS-backed worker process; it is not
   yet a fully split two-party runtime;
 - keep these numbers separate from the local timing table above;
+- the same-architecture `mr_kyber` baseline is close to the local-simulator
+  setup numbers, which means the earlier `26x` slowdown was not primarily
+  network RTT and instead came mostly from the mixed-architecture portable
+  build policy and protocol choice;
 - if a better real-network `SHRINCS_B` result matters, the next work is
   transport or backend performance, not a stateful correctness fix.
 
@@ -1127,6 +1134,8 @@ Real-network timing summary:
 | --- | --- | ---: | ---: | --- | --- |
 | `SHRINCS_L` | `stateful_only` | about `64.32 min` | about `5.12 s` | `valid=true` | full-range setup, portable `mr` profile, TLS-pinned remote triple workers, `16` setup threads |
 | `SHRINCS_B` | `stateful_only` | about `1.71 h` | about `1.70 s` | `valid=true` | `Q_cap = 16`, portable `mr` profile, TLS-pinned remote triple workers, `16` setup threads |
+| `SHRINCS_L` | `stateful_only` | about `2.39 min` | about `2.77 s` | `valid=true` | full-range setup on an `x86_64` -> `x86_64` pair under `mr_kyber`; setup reports `setup_total_ms=143391`, direct-binary sign wall `2767 ms`, and the accepted run's total setup wall was `166266 ms` because the first coordinator invocation also paid wrapper/configure overhead |
+| `SHRINCS_B` | `stateful_only` | about `4.45 min` | about `0.67 s` | `valid=true` | `Q_cap = 16`, same `x86_64` -> `x86_64` `mr_kyber` path, direct-binary setup wall `266981 ms`, direct-binary setup reports `setup_total_ms=266896`, and direct-binary sign wall `674 ms` |
 
 ## High-Priority Correctness Bugs
 
@@ -1301,25 +1310,26 @@ Current judgment:
   1. endpoint-only subtree / top-tree builders;
   2. chunked multi-leaf batching;
   3. buffer reuse;
-  4. then remeasure `top_stateless_wots_ms` and
+  4. then remeasure `top_stateless_wots_ms`,
+     `xmss_layer0_subtree_build_ms`, and the real-network stateful baselines.
 
 ### Real-network performance refactors to test next
 
-- split the current libOTe configuration into two independent knobs:
-  - OT protocol profile, such as `mr` vs `mr_kyber`;
-  - CPU acceleration profile, such as `auto`, `portable`, `x86`, or `arm`;
-- keep same-protocol mixed-architecture runs wire-compatible while still
-  allowing host-local acceleration on each side;
-- rerun a same-architecture `x86_64` -> `x86_64` real-network baseline under
-  `mr_kyber` to isolate transport overhead from the portable mixed-arch
-  slowdown;
+- completed on 2026-04-14:
+  - split the current libOTe configuration into two independent knobs:
+    - OT protocol profile, such as `mr` vs `mr_kyber`;
+    - CPU acceleration profile, such as `auto`, `portable`, `x86`, or `arm`;
+  - keep same-protocol mixed-architecture runs wire-compatible while still
+    allowing host-local acceleration on each side;
+  - rerun a same-architecture `x86_64` -> `x86_64` real-network baseline under
+    `mr_kyber` to isolate transport overhead from the portable mixed-arch
+    slowdown;
 - rerun a mixed-architecture `mr` baseline with host-local acceleration
   restored on both sides to separate protocol cost from the previous
   all-portable build policy;
 - if the network gap remains large after that split, prioritize larger
   multi-leaf and multi-triple batches before trying lower-level transport
   changes.
-     `xmss_layer0_subtree_build_ms`;
 - if those still leave `SHRINCS_B` full mode impractical, then revisit:
   - scheme-level changes such as non-uniform stateless heights, or
   - a dedicated GPU-oriented backend rather than a small local tweak.
