@@ -56,8 +56,8 @@ namespace MPC
         std::string key_id;
         DealerlessSecretShares secret_shares;
         std::vector<unsigned char> stateful_chain_cache_share;
-        std::string state_log_path;
-        std::string stateless_log_path;
+        std::string state_store_path;
+        std::string stateless_store_path;
     };
 
     struct SharedPublicSetup

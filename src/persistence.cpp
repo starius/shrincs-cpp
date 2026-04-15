@@ -9,6 +9,7 @@
 #include <stdexcept>
 
 #include "mpc/state_store.h"
+#include "mpc/watermark_store.h"
 
 namespace MPC
 {
@@ -247,8 +248,8 @@ namespace MPC
             LocalSignerPrivateState state;
             state.party_index = party_index;
             state.key_id = key_id;
-            state.state_log_path = (directory / "stateful.log").string();
-            state.stateless_log_path = (directory / "stateless.log").string();
+            state.state_store_path = (directory / "stateful.state").string();
+            state.stateless_store_path = (directory / "stateless.state").string();
 
             size_t offset = 0;
             memcpy(
@@ -427,8 +428,6 @@ namespace MPC
         const auto& source = (party_index == 0) ? setup.party0 : setup.party1;
         state.secret_shares = source.secret_shares;
         state.stateful_chain_cache_share = source.stateful_chain_cache_share;
-        state.state_log_path = source.state_log_path;
-        state.stateless_log_path = source.stateless_log_path;
         return state;
     }
 
@@ -666,11 +665,8 @@ namespace MPC
             dir / "party_index.txt",
             std::to_string(state.party_index) + "\n");
         write_text_file(dir / "key_id.txt", state.key_id + "\n");
-        touch_empty_file(dir / "stateful.log");
-        touch_empty_file(dir / "stateless.log");
-
-        StatefulSigningStore stateful_store((dir / "stateful.log").string());
-        StatefulSigningStore stateless_store((dir / "stateless.log").string());
+        WatermarkSigningStore stateful_store((dir / "stateful.state").string());
+        WatermarkSigningStore stateless_store((dir / "stateless.state").string());
         stateful_store.initialize_key(state.key_id);
         stateless_store.initialize_key(state.key_id);
     }
@@ -701,8 +697,8 @@ namespace MPC
             key_id,
             dir);
 
-        StatefulSigningStore stateful_store(state.state_log_path);
-        StatefulSigningStore stateless_store(state.stateless_log_path);
+        WatermarkSigningStore stateful_store(state.state_store_path);
+        WatermarkSigningStore stateless_store(state.stateless_store_path);
         stateful_store.initialize_key(state.key_id);
         stateless_store.initialize_key(state.key_id);
         return state;
@@ -711,25 +707,27 @@ namespace MPC
     std::string local_signer_private_state_inspect(const std::string& directory)
     {
         const auto state = load_local_signer_private_state(directory);
-        StatefulSigningStore stateful_store(state.state_log_path);
-        StatefulSigningStore stateless_store(state.stateless_log_path);
+        WatermarkSigningStore stateful_store(state.state_store_path);
+        WatermarkSigningStore stateless_store(state.stateless_store_path);
 
         std::ostringstream out;
         out << "directory=" << directory << "\n";
         out << "party_index=" << state.party_index << "\n";
         out << "key_id=" << state.key_id << "\n";
+        out << "watermark_q=" << stateful_store.watermark_q() << "\n";
         out << "next_q=" << stateful_store.next_q() << "\n";
-        out << "sessions=" << stateful_store.sessions().size() << "\n";
-        out << "stateless_sessions=" << stateless_store.sessions().size() << "\n";
-        if (stateful_store.active_session().has_value())
+        out << "stateless_watermark_q=" << stateless_store.watermark_q()
+            << "\n";
+        out << "stateless_next_q=" << stateless_store.next_q() << "\n";
+        if (stateful_store.pending_session().has_value())
         {
-            out << "active_sid="
-                << stateful_store.active_session()->sid << "\n";
+            out << "pending_sid="
+                << stateful_store.pending_session()->sid << "\n";
         }
-        if (stateless_store.active_session().has_value())
+        if (stateless_store.pending_session().has_value())
         {
-            out << "active_stateless_sid="
-                << stateless_store.active_session()->sid << "\n";
+            out << "pending_stateless_sid="
+                << stateless_store.pending_session()->sid << "\n";
         }
         return out.str();
     }
@@ -767,8 +765,8 @@ namespace MPC
         const auto setup = load_local_signer_setup(
             public_directory,
             private_directory);
-        StatefulSigningStore stateful_store(setup.local.state_log_path);
-        StatefulSigningStore stateless_store(setup.local.stateless_log_path);
+        WatermarkSigningStore stateful_store(setup.local.state_store_path);
+        WatermarkSigningStore stateless_store(setup.local.stateless_store_path);
 
         std::ostringstream out;
         out << "public_directory=" << public_directory << "\n";
@@ -787,19 +785,20 @@ namespace MPC
                    setup.shared.public_artifacts.pk.root.data(),
                    setup.shared.public_artifacts.pk.root.size())
             << "\n";
+        out << "watermark_q=" << stateful_store.watermark_q() << "\n";
         out << "next_q=" << stateful_store.next_q() << "\n";
-        out << "sessions=" << stateful_store.sessions().size() << "\n";
-        out << "stateless_sessions=" << stateless_store.sessions().size()
+        out << "stateless_watermark_q=" << stateless_store.watermark_q()
             << "\n";
-        if (stateful_store.active_session().has_value())
+        out << "stateless_next_q=" << stateless_store.next_q() << "\n";
+        if (stateful_store.pending_session().has_value())
         {
-            out << "active_sid="
-                << stateful_store.active_session()->sid << "\n";
+            out << "pending_sid="
+                << stateful_store.pending_session()->sid << "\n";
         }
-        if (stateless_store.active_session().has_value())
+        if (stateless_store.pending_session().has_value())
         {
-            out << "active_stateless_sid="
-                << stateless_store.active_session()->sid << "\n";
+            out << "pending_stateless_sid="
+                << stateless_store.pending_session()->sid << "\n";
         }
         return out.str();
     }

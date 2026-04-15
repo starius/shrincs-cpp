@@ -14,6 +14,21 @@ current v0 target:
 This plan is intentionally limited to the `stateful_only` path first. The
 current `full` stateless fallback remains out of scope for this branch.
 
+## Current Implementation Note
+
+The split persistence / signer-local watermark work can proceed directly on the
+current codebase, but the remaining setup/sign phases depend on one unresolved
+backend boundary:
+
+- the current libOTe SHA-256 / GMW code still evaluates both MPC roles inside
+  one process;
+- the existing TLS worker only outsources Beaver-triple generation, not one
+  signer's live circuit role.
+
+So the later phases of this plan require either a distributed secure-kernel
+runtime or a backend swap that already provides one active MPC role per signer
+machine.
+
 ## Security Target
 
 After this work, the supported `stateful_only` deployment should satisfy:

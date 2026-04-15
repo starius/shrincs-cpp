@@ -12,6 +12,7 @@
 #include "mpc/stateful_chain_layout.h"
 #include "mpc/stateful_setup.h"
 #include "mpc/state_store.h"
+#include "mpc/watermark_store.h"
 
 using namespace SHRINCS;
 
@@ -448,6 +449,63 @@ TEST(StateStoreTest, RejectsMalformedTerminalLineOnLoad) {
     } catch (const std::runtime_error& ex) {
         EXPECT_NE(std::string(ex.what()).find("Malformed terminal line in state log"), std::string::npos);
     }
+
+    std::filesystem::remove(path);
+}
+
+TEST(WatermarkStoreTest, ReserveConsumeAndReload) {
+    auto path = unique_state_log_path("watermark-store-consume");
+
+    {
+        MPC::WatermarkSigningStore store(path);
+        EXPECT_EQ(store.watermark_q(), 0u);
+        EXPECT_EQ(store.next_q(), 1u);
+        store.initialize_key("key-1");
+        store.reserve("sid-1", 1u, "deadbeef");
+        ASSERT_TRUE(store.pending_session().has_value());
+        EXPECT_EQ(store.pending_session()->q, 1u);
+        store.bind_transcript("sid-1", "abcd1234");
+        ASSERT_TRUE(store.pending_session()->transcript_hash.has_value());
+        store.consume("sid-1");
+        EXPECT_EQ(store.watermark_q(), 1u);
+        EXPECT_FALSE(store.pending_session().has_value());
+    }
+
+    {
+        MPC::WatermarkSigningStore reloaded(path);
+        EXPECT_EQ(reloaded.key_id(), std::optional<std::string>("key-1"));
+        EXPECT_EQ(reloaded.watermark_q(), 1u);
+        EXPECT_EQ(reloaded.next_q(), 2u);
+        EXPECT_FALSE(reloaded.pending_session().has_value());
+    }
+
+    std::filesystem::remove(path);
+}
+
+TEST(WatermarkStoreTest, SupportsManualRecoveryQAboveWatermark) {
+    auto path = unique_state_log_path("watermark-store-recovery");
+
+    MPC::WatermarkSigningStore store(path);
+    store.reserve("sid-1", 1u, "aa");
+    store.burn("sid-1");
+    EXPECT_EQ(store.watermark_q(), 1u);
+    EXPECT_THROW(store.reserve("sid-2", 1u, "bb"), std::runtime_error);
+    EXPECT_NO_THROW(store.reserve("sid-2", 3u, "bb"));
+    ASSERT_TRUE(store.pending_session().has_value());
+    EXPECT_EQ(store.pending_session()->q, 3u);
+
+    std::filesystem::remove(path);
+}
+
+TEST(WatermarkStoreTest, BurnPendingAdvancesWatermark) {
+    auto path = unique_state_log_path("watermark-store-burn-pending");
+
+    MPC::WatermarkSigningStore store(path);
+    store.reserve("sid-1", 4u, "feed");
+    store.burn_pending();
+    EXPECT_EQ(store.watermark_q(), 4u);
+    EXPECT_EQ(store.next_q(), 5u);
+    EXPECT_FALSE(store.pending_session().has_value());
 
     std::filesystem::remove(path);
 }
@@ -1611,6 +1669,7 @@ TEST(MPCPersistenceTest, SaveLoadSplitSignerSetupRoundTrip) {
         party0_dir.string());
     EXPECT_NE(inspect.find("party_index=0"), std::string::npos);
     EXPECT_NE(inspect.find("max_stateful_q=7"), std::string::npos);
+    EXPECT_NE(inspect.find("watermark_q=0"), std::string::npos);
     EXPECT_NE(inspect.find("next_q=1"), std::string::npos);
 
     std::filesystem::remove_all(workdir);

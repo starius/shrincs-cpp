@@ -1491,6 +1491,83 @@ Next step:
   network path no longer depends on `LocalSimulatorSetup` with both private
   shares loaded in one process.
 
+### 60. Replace signer-local append-only logs with a compact watermark store
+
+Status:
+
+- completed for the new split per-signer private-state format;
+- the split signer path now uses compact local `.state` files instead of the
+  old append-only `.log` files.
+
+What landed:
+
+- a new `WatermarkSigningStore` with:
+  - `watermark_q`
+  - optional pending session record
+  - transcript binding support
+  - explicit burn / consume operations
+- fresh signer-local state starts at `watermark_q = 0`, so the first allowed
+  `q` remains `1`;
+- manual recovery reservations above the watermark are supported and tested;
+- split signer persistence and inspect commands now expose:
+  - `watermark_q`
+  - `next_q`
+  - optional pending session ids.
+
+Why it matters:
+
+- this matches the intended two-signer recovery model better than the old full
+  history log;
+- storage stays constant-size while still preventing stale `q` reuse after
+  restart;
+- the split signer path no longer depends on replaying an unbounded local
+  session history just to know the next valid `q`.
+
+Validation:
+
+- targeted tests passed:
+  - `StateStoreTest.*`
+  - `WatermarkStoreTest.*`
+  - `MPCPersistenceTest.*`
+- the split signer persistence round-trip now checks the watermark-based
+  inspect output.
+
+Next step:
+
+- move the active real-network signer runtime to this watermark/pending-session
+  model instead of the old combined simulator log shape.
+
+### 61. Backend blocker for a real two-signer `stateful_only` runtime
+
+Status:
+
+- identified and blocking the remaining phases of the current two-machine
+  `stateful_only` plan.
+
+What was confirmed:
+
+- the current libOTe SHA-256 / GMW path is still a single-process evaluator for
+  both MPC roles;
+- the remote worker transport only outsources Beaver-triple generation and does
+  not execute one signer's circuit share on that signer's machine;
+- both `secure_prf_msg(...)` and `secure_wots_chain_batch(...)` still require
+  one process to hold both secret-share inputs during active evaluation.
+
+Why this blocks the remaining plan:
+
+- a real two-signer setup cannot finish securely while one process still needs
+  both parties' private shares to build the stateful chain-cache shares;
+- a real two-signer sign protocol cannot finish securely while one process
+  still needs both parties' `prf_share` inputs to evaluate `prf_msg`;
+- split persistence and TLS transport are therefore necessary but not
+  sufficient.
+
+Required next design step:
+
+- add a truly distributed secure-kernel backend for the `stateful_only` path,
+  or swap to another backend that already supports one MPC role per signer
+  machine during active evaluation.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks
