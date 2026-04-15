@@ -1618,9 +1618,26 @@ Remaining blocker:
 - the one-shot `setup` command now exists and builds, but end-to-end setup is
   still blocked by the cost of the current role-local distributed SHA-256
   evaluator;
-- even a tiny `stateful_only` setup run still needs many distributed SHA-256
-  chain steps, and the current `prf_msg` kernel timing already shows that this
-  backend is too slow to finish a practical setup validation run.
+- mutual TLS with pinned self-signed certs now completes after loading the
+  pinned peer cert as a trust anchor for OpenSSL's built-in handshake checks;
+- the one-shot runtime now reuses silent base OTs across repeated SHA-256
+  batches within one setup or sign session instead of regenerating them for
+  every batch;
+- direct two-signer setup now gets past session bootstrap and into the live
+  distributed SHA-256 evaluator, but even a tiny `SHRINCS_L stateful_only`
+  setup at `max_stateful_q = 1` remains impractically slow;
+- on the current x86-to-x86 validation link the RTT is about `25 ms`, and the
+  live distributed SHA-256 circuit reports hundreds of nonlinear depth levels
+  per batch, so the current per-level opening exchange pattern is itself a
+  major wall-clock floor before local compute is counted.
+
+Practical next step:
+
+- treat the remaining blocker as backend shape, not CLI shape;
+- either replace the current per-level interactive SHA-256 / GMW evaluator
+  with a much lower-latency design for large setup batches, or swap to another
+  distributed backend that preserves the split-key property without paying one
+  authenticated exchange per nonlinear circuit depth level.
 
 ## Engineering Idea Backlog
 

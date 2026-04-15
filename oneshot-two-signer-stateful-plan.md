@@ -231,6 +231,11 @@ Signing must input:
   - TLS-pinned peer agreement on setup parameters;
   - distributed stateful-chain cache-share generation;
   - split public/private persistence output.
+- the one-shot runtime now reuses silent base OTs across repeated SHA-256
+  batches within one setup or sign session;
+- mutual TLS with pinned self-signed certs now passes OpenSSL's built-in
+  handshake checks by treating the pinned peer cert as the trust anchor for
+  that session.
 
 ## Current Blocker
 
@@ -241,6 +246,15 @@ small online `prf_msg` kernel, but it is far too slow for the offline stateful
 setup batch. Even a tiny `stateful_only` setup still needs many distributed
 SHA-256 chain steps, so the new one-shot `setup` path is not yet practically
 validatable on the current backend.
+
+Direct x86-to-x86 validation now gets through the one-shot TLS/session setup
+and into the live distributed SHA-256 circuit, so the remaining issue is no
+longer launch correctness. The active bottleneck is the evaluator shape:
+
+- one authenticated exchange is performed per nonlinear circuit depth level;
+- the current SHA-256 circuit has hundreds of depth levels per batch;
+- the measured inter-host RTT is about `25 ms`, so the depth-latency floor is
+  already large before local compute is counted.
 
 The next meaningful step is therefore backend work, not more CLI shaping:
 

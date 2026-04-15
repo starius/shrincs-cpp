@@ -250,6 +250,10 @@ namespace
             boost::asio::ssl::context::single_dh_use);
         ctx.use_certificate_chain_file(cert_path);
         ctx.use_private_key_file(key_path, boost::asio::ssl::context::pem);
+        // The pinned peer certificate is self-signed in the current workflow,
+        // so it must also be installed as a trust anchor for OpenSSL's
+        // built-in handshake validation before the pin callback runs.
+        ctx.load_verify_file(peer_cert_path);
         ctx.set_verify_mode(
             server
                 ? (boost::asio::ssl::verify_peer |
@@ -587,6 +591,165 @@ namespace
         long long triple_ot_expand_ms = 0;
     };
 
+    block random_prng_seed();
+    bool extract_block_bit(const block& value, std::size_t bit_index);
+
+    class SessionSilentTripleGenerator
+    {
+        public:
+            SessionSilentTripleGenerator(
+                uint32_t party_index,
+                cp::Socket& root_socket,
+                std::size_t triple_count)
+                : party_index_(party_index),
+                  root_socket_(root_socket),
+                  triple_count_(triple_count),
+                  prng_(random_prng_seed())
+            {
+                triple_.init(
+                    party_index,
+                    triple_count,
+                    SilentSecType::Malicious,
+                    SilentOtTriple::Type::Triple);
+            }
+
+            std::size_t triple_count() const
+            {
+                return triple_count_;
+            }
+
+            LocalTripleBits generate()
+            {
+                LocalTripleBits out;
+                out.a.resize(triple_count_);
+                out.b.resize(triple_count_);
+                out.c.resize(triple_count_);
+                if (triple_count_ == 0)
+                {
+                    return out;
+                }
+
+                const std::size_t blocks = (triple_count_ + 127) / 128;
+                std::vector<block> a(blocks), b(blocks), c(blocks);
+
+                if (!base_ots_ready_)
+                {
+                    auto base_socket = root_socket_.fork();
+                    if (oneshot_debug_enabled())
+                    {
+                        std::cerr
+                            << "[triples] party=" << party_index_
+                            << " root=" << root_socket_.mId
+                            << " base=" << base_socket.mId
+                            << " triples=" << triple_count_ << "\n";
+                    }
+                    const auto base_ot_start = std::chrono::steady_clock::now();
+                    macoro::sync_wait(
+                        triple_.genBaseOts(
+                            prng_,
+                            base_socket,
+                            SilentBaseType::BaseExtend));
+                    macoro::sync_wait(base_socket.flush());
+                    const auto base_ot_end = std::chrono::steady_clock::now();
+
+                    out.base_ot_network_bytes = base_socket.bytesSent();
+                    out.base_ot_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            base_ot_end - base_ot_start).count();
+                    base_ots_ready_ = true;
+                }
+
+                auto expand_socket = root_socket_.fork();
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "[triples] party=" << party_index_
+                        << " expand=" << expand_socket.mId << "\n";
+                }
+                const auto expand_start = std::chrono::steady_clock::now();
+                macoro::sync_wait(
+                    triple_.expand(a, b, c, prng_, expand_socket));
+                macoro::sync_wait(expand_socket.flush());
+                const auto expand_end = std::chrono::steady_clock::now();
+
+                out.triple_ot_network_bytes = expand_socket.bytesSent();
+                out.triple_ot_expand_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        expand_end - expand_start).count();
+
+                for (std::size_t i = 0; i < triple_count_; ++i)
+                {
+                    const std::size_t block_index = i / 128;
+                    const std::size_t bit_index = i % 128;
+                    out.a[i] = static_cast<unsigned char>(
+                        extract_block_bit(a[block_index], bit_index));
+                    out.b[i] = static_cast<unsigned char>(
+                        extract_block_bit(b[block_index], bit_index));
+                    out.c[i] = static_cast<unsigned char>(
+                        extract_block_bit(c[block_index], bit_index));
+                }
+
+                return out;
+            }
+
+        private:
+            uint32_t party_index_;
+            cp::Socket& root_socket_;
+            std::size_t triple_count_ = 0;
+            SilentOtTriple triple_;
+            PRNG prng_;
+            bool base_ots_ready_ = false;
+    };
+
+    class SessionTripleCache
+    {
+        public:
+            SessionTripleCache(uint32_t party_index, cp::Socket& root_socket)
+                : party_index_(party_index),
+                  root_socket_(root_socket)
+            {
+            }
+
+            uint32_t party_index() const
+            {
+                return party_index_;
+            }
+
+            cp::Socket& root_socket()
+            {
+                return root_socket_;
+            }
+
+            LocalTripleBits generate(std::size_t triple_count)
+            {
+                if (triple_count == 0)
+                {
+                    return LocalTripleBits{};
+                }
+
+                for (const auto& generator : generators_)
+                {
+                    if (generator->triple_count() == triple_count)
+                    {
+                        return generator->generate();
+                    }
+                }
+
+                generators_.push_back(
+                    std::make_unique<SessionSilentTripleGenerator>(
+                        party_index_,
+                        root_socket_,
+                        triple_count));
+                return generators_.back()->generate();
+            }
+
+        private:
+            uint32_t party_index_;
+            cp::Socket& root_socket_;
+            std::vector<std::unique_ptr<SessionSilentTripleGenerator>>
+                generators_;
+    };
+
     void run_pair(auto&& left, auto&& right)
     {
         auto results = macoro::sync_wait(
@@ -629,86 +792,6 @@ namespace
         std::array<unsigned char, 16> bytes{};
         std::memcpy(bytes.data(), &value, bytes.size());
         return ((bytes[bit_index / 8] >> (bit_index % 8)) & 1u) != 0;
-    }
-
-    LocalTripleBits generate_local_triples(
-        uint32_t party_index,
-        cp::Socket& root_socket,
-        std::size_t triple_count)
-    {
-        LocalTripleBits out;
-        out.a.resize(triple_count);
-        out.b.resize(triple_count);
-        out.c.resize(triple_count);
-        if (triple_count == 0)
-        {
-            return out;
-        }
-
-        SilentOtTriple triple;
-        PRNG prng(random_prng_seed());
-        triple.init(
-            party_index,
-            triple_count,
-            SilentSecType::Malicious,
-            SilentOtTriple::Type::Triple);
-
-        const std::size_t blocks = (triple_count + 127) / 128;
-        std::vector<block> a(blocks), b(blocks), c(blocks);
-
-        auto base_socket = root_socket.fork();
-        if (oneshot_debug_enabled())
-        {
-            std::cerr
-                << "[triples] party=" << party_index
-                << " root=" << root_socket.mId
-                << " base=" << base_socket.mId
-                << " triples=" << triple_count << "\n";
-        }
-        const auto base_ot_start = std::chrono::steady_clock::now();
-        macoro::sync_wait(
-            triple.genBaseOts(
-                prng,
-                base_socket,
-                SilentBaseType::BaseExtend));
-        macoro::sync_wait(base_socket.flush());
-        const auto base_ot_end = std::chrono::steady_clock::now();
-
-        auto expand_socket = root_socket.fork();
-        if (oneshot_debug_enabled())
-        {
-            std::cerr
-                << "[triples] party=" << party_index
-                << " expand=" << expand_socket.mId << "\n";
-        }
-        const auto expand_start = std::chrono::steady_clock::now();
-        macoro::sync_wait(
-            triple.expand(a, b, c, prng, expand_socket));
-        macoro::sync_wait(expand_socket.flush());
-        const auto expand_end = std::chrono::steady_clock::now();
-
-        out.base_ot_network_bytes = base_socket.bytesSent();
-        out.triple_ot_network_bytes = expand_socket.bytesSent();
-        out.base_ot_ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                base_ot_end - base_ot_start).count();
-        out.triple_ot_expand_ms =
-            std::chrono::duration_cast<std::chrono::milliseconds>(
-                expand_end - expand_start).count();
-
-        for (std::size_t i = 0; i < triple_count; ++i)
-        {
-            const std::size_t block_index = i / 128;
-            const std::size_t bit_index = i % 128;
-            out.a[i] = static_cast<unsigned char>(
-                extract_block_bit(a[block_index], bit_index));
-            out.b[i] = static_cast<unsigned char>(
-                extract_block_bit(b[block_index], bit_index));
-            out.c[i] = static_cast<unsigned char>(
-                extract_block_bit(c[block_index], bit_index));
-        }
-
-        return out;
     }
 
     struct GateAnf
@@ -1121,8 +1204,7 @@ namespace
 
     std::vector<std::array<unsigned char, 32>>
     distributed_sha256_two_block_batch(
-        uint32_t party_index,
-        cp::Socket& root_socket,
+        SessionTripleCache& triple_cache,
         const std::vector<LocalSha256TwoBlockJob>& jobs,
         DistributedSha256Metrics* metrics)
     {
@@ -1138,6 +1220,7 @@ namespace
         const auto total_start = std::chrono::steady_clock::now();
         const auto& circuit = sha256_two_block_circuit();
         const std::size_t job_count = jobs.size();
+        const uint32_t party_index = triple_cache.party_index();
 
         std::vector<unsigned char> wires(
             static_cast<std::size_t>(circuit.mWireCount) * job_count,
@@ -1198,10 +1281,9 @@ namespace
             }
         }
 
-        auto triples = generate_local_triples(
-            party_index,
-            root_socket,
+        auto triples = triple_cache.generate(
             nonlinear_gate_count * job_count);
+        auto& root_socket = triple_cache.root_socket();
         auto openings_socket = root_socket.fork();
         if (oneshot_debug_enabled())
         {
@@ -1210,6 +1292,7 @@ namespace
                 << " root=" << root_socket.mId
                 << " openings=" << openings_socket.mId
                 << " jobs=" << job_count
+                << " levels=" << circuit.mLevelCounts.size()
                 << " nonlinear_gates=" << nonlinear_gate_count << "\n";
         }
         std::size_t triple_index = 0;
@@ -1545,8 +1628,7 @@ namespace
     }
 
     std::vector<unsigned char> compute_local_stateful_chain_cache_share(
-        uint32_t party_index,
-        cp::Socket& root_socket,
+        SessionTripleCache& triple_cache,
         const std::array<unsigned char, N>& wots_start_share_seed,
         const std::array<unsigned char, N>& pk_seed,
         uint32_t max_stateful_q,
@@ -1556,6 +1638,7 @@ namespace
         {
             throw std::runtime_error("invalid max_stateful_q for one-shot setup");
         }
+        const uint32_t party_index = triple_cache.party_index();
 
         std::vector<unsigned char> cache(
             static_cast<std::size_t>(HSF + 1) * L * W * N,
@@ -1618,8 +1701,7 @@ namespace
 
                 DistributedSha256Metrics batch_metrics{};
                 const auto outputs = distributed_sha256_two_block_batch(
-                    party_index,
-                    root_socket,
+                    triple_cache,
                     jobs,
                     &batch_metrics);
                 if (outputs.size() != batch_count)
@@ -1933,6 +2015,7 @@ namespace
             args.cert_path,
             args.key_path,
             args.peer_cert_path);
+        SessionTripleCache triple_cache(args.party_index, session.socket);
         const auto remote_hello_raw = exchange_bytes(
             session.socket,
             args.party_index,
@@ -1973,8 +2056,7 @@ namespace
         {
             DistributedSha256Metrics prf_metrics{};
             const auto local_digests = distributed_sha256_two_block_batch(
-                args.party_index,
-                session.socket,
+                triple_cache,
                 {make_local_prf_job(
                     args.party_index,
                     setup.local.secret_shares.prf_share,
@@ -2174,6 +2256,7 @@ namespace
             args.cert_path,
             args.key_path,
             args.peer_cert_path);
+        SessionTripleCache triple_cache(args.party_index, session.socket);
         const auto remote_hello_raw = exchange_bytes(
             session.socket,
             args.party_index,
@@ -2214,8 +2297,7 @@ namespace
         const auto stateful_start = std::chrono::steady_clock::now();
         DistributedSha256Metrics stateful_metrics{};
         auto local_cache_share = compute_local_stateful_chain_cache_share(
-            args.party_index,
-            session.socket,
+            triple_cache,
             local_secret_shares.wots_start_share_seed,
             combined_pk_seed,
             args.max_stateful_q,
@@ -2260,8 +2342,7 @@ namespace
         const auto sl_start = std::chrono::steady_clock::now();
         DistributedSha256Metrics sl_metrics{};
         const auto sl_outputs = distributed_sha256_two_block_batch(
-            args.party_index,
-            session.socket,
+            triple_cache,
             {make_local_stateful_only_sl_job(
                 args.party_index,
                 local_secret_shares.wots_start_share_seed,
