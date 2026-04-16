@@ -1643,10 +1643,57 @@ Practical next step:
 
 Status:
 
-- still open;
+- still open as backend work;
+- the bounded `SHRINCS_L` demo push is now complete;
 - the old standalone plan notes for this branch have been folded into TODO,
   because the remaining work is now well understood and mostly blocked on the
   backend choice.
+
+Bounded demo outcome:
+
+- decision: switch to backend research;
+- the smallest real one-shot `SHRINCS_L stateful_only` setup at
+  `max_stateful_q = 1` still did not complete after more than `3 min`, so it
+  is not realistically demoable on the current backend;
+- the real two-signer one-shot `sign` path did complete against a split setup
+  generated earlier by the simulator harness, so the online path is live but
+  too slow for the bounded demo target;
+- both signers printed the same signature for the same `q` and message, and
+  the sign path's built-in `shrincs_verify(...)` check accepted it before
+  printing the result;
+- the shared public setup inspected as:
+  - `mode=stateful_only`
+  - `max_stateful_q=1`
+  - `key_id=9de25f7f62f46c3c7083216efb2f3fe0d1347b654f5115ff500cb9d6c6e4911c`
+  - `pk_seed=8cc3232d4fa483dd6bf801c01c899632`
+  - `pk_root=71c9308fa6f234bc37a7432155041d8e`
+
+Recorded online-path figures:
+
+- real two-signer one-shot `sign`, `SHRINCS_L stateful_only`, `q=1`:
+  - signer 0:
+    - `wall_ms=285663`
+    - `prf_msg_total_ms=284547`
+    - `prf_msg_base_ot_ms=352`
+    - `prf_msg_triple_ot_expand_ms=312`
+    - `prf_msg_circuit_eval_ms=283758`
+    - `prf_msg_total_network_bytes=900458`
+  - signer 1:
+    - `wall_ms=285117`
+    - `prf_msg_total_ms=284546`
+    - `prf_msg_base_ot_ms=425`
+    - `prf_msg_triple_ot_expand_ms=178`
+    - `prf_msg_circuit_eval_ms=283799`
+    - `prf_msg_total_network_bytes=715512`
+
+What this means:
+
+- the split-key one-shot operator flow is no longer blocked on TLS bootstrap or
+  local state layout;
+- the remaining blocker is the backend itself;
+- even the small online `PRF_msg` path lands at about `4.75 min`, and setup is
+  worse, so the current per-level interactive SHA-256 / GMW evaluator is not a
+  viable demo backend for this target.
 
 What remains once the backend issue is solved:
 
