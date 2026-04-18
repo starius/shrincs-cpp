@@ -2440,6 +2440,17 @@ What remains open is narrower now:
   because the current reference garbling engine still lacks authenticated
   garbling or an equivalent malicious compiler.
 
+One more conclusion follows from the local backend inspection:
+
+- this is not a small "finish the spike" patch any more;
+- the current low-round engine has no dormant authenticated-wire,
+  cut-and-choose, or circuit-commitment machinery to switch on;
+- nearby malicious GC code exists in other codebases, but the locally
+  available candidate does not solve the PQ side.
+
+So the honest next step is a backend swap or a substantial new backend layer,
+not more local polishing of the current reference garbler.
+
 ## Phase 9: Only Then Decide About Full Stateless Thresholding
 
 After phase-1 success or failure, revisit:

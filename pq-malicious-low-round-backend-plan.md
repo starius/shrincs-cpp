@@ -50,7 +50,7 @@ Status now:
 1. `PQ low-round reference`
    - complete
 2. `PQ malicious low-round backend`
-   - still open
+   - blocked in the current low-round engine
 
 ## Architecture Direction
 
@@ -221,6 +221,18 @@ small reusable backend than a bulky cut-and-choose compiler.
 - the end-to-end runtime remains clearly below the current distributed GMW
   baseline by a wide margin.
 
+Recorded outcome:
+
+- not completed in the current engine;
+- local inspection confirms that the present low-round garbling stack still
+  lacks the required malicious features rather than merely hiding them behind
+  an unexposed API;
+- local inspection of the nearby malicious-GC codebase shows malicious GC/BMR
+  machinery, but not the repo's required PQ OT story;
+- so the current low-round spike has reached the plan's reassessment point:
+  the remaining work is a backend swap or a substantial new malicious
+  garbling layer, not a small follow-up patch.
+
 ## Phase 5: Revalidate The Operator Model
 
 Once the backend claim is honest, rerun the one-shot operator flow with the
@@ -275,6 +287,10 @@ Stop and reassess the low-round direction if any of these become true:
 - malicious garbling would require a near-total backend rewrite in that engine;
 - the resulting backend becomes less maintainable than simply adopting a new
   backend family.
+
+Current status:
+
+- this stop condition has now been reached for the present low-round engine.
 
 ## Intended End State
 

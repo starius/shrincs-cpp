@@ -1875,6 +1875,28 @@ Decision:
   - replace the reference garbling engine with authenticated garbling or
     another real malicious-with-abort equivalent.
 
+Phase-4 outcome:
+
+- the current low-round engine cannot honestly be patched the rest of the way
+  to a malicious-with-abort claim with a small repo-local change;
+- local code inspection confirms that the current garbling stack still lacks:
+  - wire authentication;
+  - circuit commitments / binding;
+  - input-consistency machinery;
+  - cut-and-choose or another equivalent malicious compiler;
+- no dormant support for those features exists in the local
+  `github.com/markkurossi/mpc` tree under `circuit`, `apps/garbled`, or
+  `sha2pc`;
+- a local `MP-SPDZ` checkout does provide malicious GC/BMR machinery, but it
+  does not show any PQ OT / `ML-KEM` / `Kyber` / `liboqs` support, so it does
+  not fill the repo's final target either.
+
+Therefore:
+
+- the remaining gap is no longer "finish patching the spike";
+- the remaining gap is "adopt or build a different malicious low-round
+  garbling backend that can sit on top of the current PQ OT story".
+
 Backend directions worth considering:
 
 - keep the split-key one-shot operator flow, but replace the current
