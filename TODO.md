@@ -1910,6 +1910,108 @@ Backend directions worth considering:
   - PQ-friendly OT/base-OT story;
   - no single signer can finish setup or sign alone.
 
+### 65. Evaluate `EMP-ag2pc` as Option B
+
+Status:
+
+- complete as a bounded feasibility study;
+- the standalone backend-swap plan has been folded into TODO;
+- the classical malicious `prf_msg` spike succeeded;
+- the thin-bridge PQ replacement path did not survive the seam audit.
+
+What landed:
+
+- add `tools/bootstrap-emp-ag2pc.sh` to pin and build a bounded local
+  `EMP-ag2pc` toolchain for x86-only feasibility work;
+- add `tools/emp_ag2pc_prf_msg_spike` as a standalone two-party malicious
+  `prf_msg` spike around `emp::C2PC<emp::NetIO>`;
+- add `tools/emp-ag2pc-prf-msg-spike.sh` as the local build/run wrapper;
+- add `--emit-emp-bristol` to `tools/prf_msg_low_round_spike` so the existing
+  fixed `prf_msg` kernel can be emitted in the exact Bristol dialect that EMP
+  expects;
+- bind each EMP run to:
+  - `key_id`;
+  - `pk_seed || msg`;
+  - the exact circuit bytes;
+  - the exact backend id;
+- correct two integration bugs discovered during the remote spike:
+  - EMP's Bristol parser requires the explicit per-gate output-count field;
+  - the markkurossi compiler and EMP wrapper both need little-endian
+    intra-byte bit packing for exact `prf_msg` semantics.
+
+Recorded real-link result:
+
+- fixed test vector:
+  - `key_id=1111111111111111111111111111111111111111111111111111111111111111`
+  - `pk_seed=22222222222222222222222222222222`
+  - `msg=3333333333333333333333333333333333333333333333333333333333333333`
+  - `share0=44444444444444444444444444444444`
+  - `share1=55555555555555555555555555555555`
+  - reference `r=cd63d66c5804e69d5bad5127d763a1f42313159993a574fabc48293aa437c5d8`
+- both remote x86 signers printed the same `r`, and it matched the direct
+  reference hash exactly;
+- measured clean parallel rerun:
+  - signer 0:
+    - `connect_ms=292`
+    - `function_independent_ms=766`
+    - `function_dependent_ms=328`
+    - `online_ms=41`
+    - `total_ms=1780`
+    - `sent_bytes=9727610`
+    - `circuit_gates=464581`
+    - `circuit_wires=465221`
+    - `backend=EMPAg2pc_ClassicalMaliciousRawTCP`
+    - `pq_friendly_ot=false`
+    - `authenticated_garbled_gc=true`
+    - `security_target_pq_malicious_abort=false`
+  - signer 1:
+    - `connect_ms=53`
+    - `function_independent_ms=765`
+    - `function_dependent_ms=301`
+    - `online_ms=41`
+    - `total_ms=1541`
+    - `sent_bytes=32926`
+    - `circuit_gates=464581`
+    - `circuit_wires=465221`
+    - `backend=EMPAg2pc_ClassicalMaliciousRawTCP`
+    - `pq_friendly_ot=false`
+    - `authenticated_garbled_gc=true`
+    - `security_target_pq_malicious_abort=false`
+
+Why this matters:
+
+- it proves that a ready-made malicious low-round garbling engine can host the
+  repo's fixed split-key `prf_msg` kernel cleanly;
+- it keeps the low-round latency shape in the same rough regime as the other
+  bounded spikes while now using a malicious garbling engine instead of the
+  earlier semi-honest-style reference stack;
+- it narrows the real remaining question from "can Option B even run this
+  kernel?" to "how deep is the PQ OT replacement?"
+
+OT seam audit:
+
+- `emp::C2PC` does not consume a narrow chosen-label OT hook;
+- it depends on `Fpre<T>` in `emp-ag2pc/fpre.h`, which directly constructs two
+  `LeakyDeltaOT<T>` instances per thread and reuses their internal seed state
+  across additional threads;
+- `LeakyDeltaOT<T>` in `emp-ag2pc/leaky_deltaot.h` is a thin subclass of
+  `IKNP<T>`;
+- `IKNP<T>` in `emp-ot/iknp.h` directly instantiates `OTCO<T>` as its
+  classical base OT unless seed material is injected manually;
+- `OTCO<T>` in `emp-ot/co.h` is classical elliptic-curve OT, so the active PQ
+  replacement point sits below the authenticated-bit preprocessing layer, not
+  beside the final label transfer.
+
+Decision:
+
+- keep the `EMP-ag2pc` spike as positive evidence that Option B is a real
+  backend-swap candidate;
+- do not claim PQ readiness for it;
+- treat the thin-bridge strategy as failed for this codebase;
+- if Option B continues, the remaining route is a deeper fork or replacement
+  around the `LeakyDeltaOT` / `IKNP` / `OTCO` stack while preserving the
+  surrounding malicious garbling engine.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks

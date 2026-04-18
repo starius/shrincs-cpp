@@ -398,7 +398,7 @@ func emitEMPBristolCircuit(path string) error {
 		return err
 	}
 	for _, g := range circ.Gates {
-		if _, err := fmt.Fprintf(out, "%d", len(g.Inputs())); err != nil {
+		if _, err := fmt.Fprintf(out, "%d 1", len(g.Inputs())); err != nil {
 			_ = out.Close()
 			return err
 		}

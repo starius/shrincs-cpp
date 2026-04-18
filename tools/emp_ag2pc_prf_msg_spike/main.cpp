@@ -131,7 +131,7 @@ std::string hexEncode(const unsigned char* data, std::size_t size) {
 bool isBitSet(const unsigned char* data, std::size_t bitIndex) {
   const std::size_t byteIndex = bitIndex / 8;
   const std::size_t offset = bitIndex % 8;
-  return ((data[byteIndex] >> (7 - offset)) & 0x01U) != 0;
+  return ((data[byteIndex] >> offset) & 0x01U) != 0;
 }
 
 std::vector<bool> bytesToBits(const unsigned char* data, std::size_t size) {
@@ -150,7 +150,7 @@ std::array<unsigned char, kRBytes> bitsToBytes(const bool* bits,
   std::array<unsigned char, kRBytes> out{};
   for (std::size_t i = 0; i < bitCount; ++i) {
     if (bits[i]) {
-      out[i / 8] |= static_cast<unsigned char>(1U << (7 - (i % 8)));
+      out[i / 8] |= static_cast<unsigned char>(1U << (i % 8));
     }
   }
   return out;

@@ -2451,6 +2451,39 @@ One more conclusion follows from the local backend inspection:
 So the honest next step is a backend swap or a substantial new backend layer,
 not more local polishing of the current reference garbler.
 
+One bounded backend-swap study now makes that more concrete:
+
+- a real two-machine `EMP-ag2pc` spike for the fixed split-key `prf_msg`
+  kernel did succeed;
+- both parties produced the exact reference
+  `cd63d66c5804e69d5bad5127d763a1f42313159993a574fabc48293aa437c5d8`
+  over the real link;
+- the measured clean rerun was about `1.54 .. 1.78 s` end to end, with about
+  `41 ms` in the online phase itself.
+
+That matters because it proves that a ready-made malicious low-round garbling
+engine can host the repo's current `prf_msg` kernel at the right latency
+shape.
+
+But the same study also showed why that swap is not done yet:
+
+- the PQ replacement point is much deeper than a final label-transfer bridge;
+- `emp::C2PC` depends on `Fpre<T>`, which directly constructs
+  `LeakyDeltaOT<T>` instances for authenticated-bit preprocessing;
+- `LeakyDeltaOT<T>` is a thin wrapper over `IKNP<T>`;
+- `IKNP<T>` directly instantiates classical `OTCO<T>` base OT unless seed
+  material is injected manually;
+- so the active classical dependency sits under the malicious preprocessing
+  layer itself, not at a narrow outer hook.
+
+So the bounded `EMP-ag2pc` result is:
+
+- yes, `Option B` is a real backend-swap candidate;
+- no, it is not a thin PQ-bridge patch;
+- if that path continues, it needs a deeper fork or replacement around the
+  `LeakyDeltaOT` / `IKNP` / `OTCO` stack while preserving the surrounding
+  malicious garbling engine.
+
 ## Phase 9: Only Then Decide About Full Stateless Thresholding
 
 After phase-1 success or failure, revisit:
