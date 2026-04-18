@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iostream>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <sstream>
 #include <stdexcept>
@@ -38,6 +39,10 @@
 #include "mpc/watermark_store.h"
 #include "shrincs.h"
 
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+#include <emp-ag2pc/emp-ag2pc.h>
+#endif
+
 #ifndef MPC_ENABLE_LIBOTE_SECURE_KERNELS
 #error "mpc_stateful_oneshot requires libOTe secure kernels support"
 #endif
@@ -54,6 +59,39 @@ namespace
 {
     using namespace osuCrypto;
     namespace cp = coproto;
+
+    enum class ShaBackend
+    {
+        GMW,
+        EMP_AG2PC
+    };
+
+    const char* sha_backend_name(ShaBackend backend)
+    {
+        switch (backend)
+        {
+            case ShaBackend::GMW:
+                return "gmw";
+            case ShaBackend::EMP_AG2PC:
+                return "emp-ag2pc";
+        }
+        throw std::runtime_error("Unknown SHA backend");
+    }
+
+    ShaBackend parse_sha_backend(const std::string& value)
+    {
+        if (value == "gmw")
+        {
+            return ShaBackend::GMW;
+        }
+        if (value == "emp-ag2pc")
+        {
+            return ShaBackend::EMP_AG2PC;
+        }
+        throw std::runtime_error(
+            "Unknown SHA backend: " + value +
+            " (expected gmw or emp-ag2pc)");
+    }
 
     struct DirectoryLock
     {
@@ -157,12 +195,12 @@ namespace
         return enabled;
     }
 
-    block random_prng_seed()
+    osuCrypto::block random_prng_seed()
     {
-        std::array<unsigned char, sizeof(block)> seed_bytes{};
+        std::array<unsigned char, sizeof(osuCrypto::block)> seed_bytes{};
         SHRINCS::generate_random_bytes(seed_bytes.data(), seed_bytes.size());
 
-        block seed{};
+        osuCrypto::block seed{};
         std::memcpy(&seed, seed_bytes.data(), seed_bytes.size());
         return seed;
     }
@@ -591,8 +629,10 @@ namespace
         long long triple_ot_expand_ms = 0;
     };
 
-    block random_prng_seed();
-    bool extract_block_bit(const block& value, std::size_t bit_index);
+    osuCrypto::block random_prng_seed();
+    bool extract_block_bit(
+        const osuCrypto::block& value,
+        std::size_t bit_index);
 
     class SessionSilentTripleGenerator
     {
@@ -630,7 +670,7 @@ namespace
                 }
 
                 const std::size_t blocks = (triple_count_ + 127) / 128;
-                std::vector<block> a(blocks), b(blocks), c(blocks);
+                std::vector<osuCrypto::block> a(blocks), b(blocks), c(blocks);
 
                 if (!base_ots_ready_)
                 {
@@ -787,7 +827,9 @@ namespace
         }
     }
 
-    bool extract_block_bit(const block& value, std::size_t bit_index)
+    bool extract_block_bit(
+        const osuCrypto::block& value,
+        std::size_t bit_index)
     {
         std::array<unsigned char, 16> bytes{};
         std::memcpy(bytes.data(), &value, bytes.size());
@@ -821,6 +863,11 @@ namespace
         std::array<unsigned char, 64> block0{};
         std::array<unsigned char, 64> block1{};
     };
+
+    void set_job_message_byte(
+        LocalSha256TwoBlockJob& job,
+        std::size_t offset,
+        unsigned char value);
 
     struct DistributedSha256Metrics
     {
@@ -1156,6 +1203,1353 @@ namespace
         static const Sha256CircuitBuilder builder;
         return builder.circuit();
     }
+
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+    struct EmpShaMetrics
+    {
+        std::size_t job_count = 0;
+        std::size_t sent_bytes = 0;
+        std::size_t received_bytes = 0;
+        long long function_independent_ms = 0;
+        long long function_dependent_ms = 0;
+        long long online_ms = 0;
+        long long total_ms = 0;
+        int circuit_gates = 0;
+        int circuit_wires = 0;
+    };
+
+    struct ScopedCapturedStdout
+    {
+        ScopedCapturedStdout()
+            : old_(std::cout.rdbuf(buffer_.rdbuf()))
+        {
+        }
+
+        ~ScopedCapturedStdout()
+        {
+            std::cout.rdbuf(old_);
+        }
+
+        std::string str() const
+        {
+            return buffer_.str();
+        }
+
+        std::streambuf* old_ = nullptr;
+        std::ostringstream buffer_;
+    };
+
+    struct EmpTlsForkContext
+    {
+        EmpTlsForkContext(
+            uint32_t party_index,
+            cp::Socket root_socket,
+            std::string peer_addr,
+            int port)
+            : party_index(party_index),
+              root_socket(std::move(root_socket)),
+              peer_addr(std::move(peer_addr)),
+              port(port)
+        {
+        }
+
+        cp::Socket fork_socket()
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            return root_socket.fork();
+        }
+
+        void note_sent(std::size_t bytes)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            sent_bytes += bytes;
+        }
+
+        void note_received(std::size_t bytes)
+        {
+            std::lock_guard<std::mutex> lock(mutex);
+            received_bytes += bytes;
+        }
+
+        std::size_t bytes_sent() const
+        {
+            return sent_bytes;
+        }
+
+        std::size_t bytes_received() const
+        {
+            return received_bytes;
+        }
+
+        uint32_t party_index = 0;
+        mutable std::mutex mutex;
+        cp::Socket root_socket;
+        std::string peer_addr;
+        int port = 0;
+        std::size_t sent_bytes = 0;
+        std::size_t received_bytes = 0;
+    };
+
+    EmpTlsForkContext*& current_emp_tls_context()
+    {
+        static thread_local EmpTlsForkContext* ctx = nullptr;
+        return ctx;
+    }
+
+    struct ScopedEmpTlsForkContext
+    {
+        explicit ScopedEmpTlsForkContext(EmpTlsForkContext& ctx)
+            : previous_(current_emp_tls_context())
+        {
+            if (previous_ != nullptr)
+            {
+                throw std::runtime_error("Nested EMP TLS context is not supported");
+            }
+            current_emp_tls_context() = &ctx;
+        }
+
+        ~ScopedEmpTlsForkContext()
+        {
+            current_emp_tls_context() = previous_;
+        }
+
+        EmpTlsForkContext* previous_ = nullptr;
+    };
+
+    class EmpTlsForkIO : public emp::IOChannel<EmpTlsForkIO>
+    {
+        public:
+            bool is_server = false;
+            std::string addr;
+            int port = 0;
+
+            EmpTlsForkIO(const char* address, int port, bool)
+            {
+                auto* ctx = current_emp_tls_context();
+                if (ctx == nullptr)
+                {
+                    throw std::runtime_error("EMP TLS context is not active");
+                }
+                context_ = ctx;
+                is_server = (address == nullptr);
+                if (address != nullptr)
+                {
+                    addr = address;
+                }
+                else
+                {
+                    addr = ctx->peer_addr;
+                }
+                this->port = port;
+                socket_ = ctx->fork_socket();
+            }
+
+            ~EmpTlsForkIO()
+            {
+                try
+                {
+                    flush();
+                }
+                catch (...)
+                {
+                }
+            }
+
+            void set_nodelay()
+            {
+            }
+
+            void set_delay()
+            {
+            }
+
+            void sync()
+            {
+                unsigned char tmp = 0;
+                if (is_server)
+                {
+                    send_data_internal(&tmp, 1);
+                    flush();
+                    recv_data_internal(&tmp, 1);
+                }
+                else
+                {
+                    recv_data_internal(&tmp, 1);
+                    send_data_internal(&tmp, 1);
+                    flush();
+                }
+            }
+
+            void flush()
+            {
+                std::lock_guard<std::mutex> lock(io_mutex_);
+                flush_locked();
+            }
+
+            void send_data_internal(const void* data, std::size_t len)
+            {
+                std::lock_guard<std::mutex> lock(io_mutex_);
+                const auto* bytes =
+                    reinterpret_cast<const unsigned char*>(data);
+                send_buffer_.insert(send_buffer_.end(), bytes, bytes + len);
+                has_pending_send_ = true;
+            }
+
+            void recv_data_internal(void* data, std::size_t len)
+            {
+                std::lock_guard<std::mutex> lock(io_mutex_);
+                if (has_pending_send_)
+                {
+                    flush_locked();
+                }
+
+                auto* out = reinterpret_cast<unsigned char*>(data);
+                while (recv_buffer_.size() - recv_offset_ < len)
+                {
+                    if (recv_offset_ != 0)
+                    {
+                        recv_buffer_.erase(
+                            recv_buffer_.begin(),
+                            recv_buffer_.begin() +
+                                static_cast<std::ptrdiff_t>(recv_offset_));
+                        recv_offset_ = 0;
+                    }
+                    auto next = recv_resized(socket_);
+                    context_->note_received(next.size());
+                    recv_buffer_.insert(
+                        recv_buffer_.end(),
+                        next.begin(),
+                        next.end());
+                }
+
+                std::memcpy(out, recv_buffer_.data() + recv_offset_, len);
+                recv_offset_ += len;
+                if (recv_offset_ == recv_buffer_.size())
+                {
+                    recv_buffer_.clear();
+                    recv_offset_ = 0;
+                }
+            }
+
+        private:
+            void flush_locked()
+            {
+                if (!has_pending_send_)
+                {
+                    return;
+                }
+
+                auto message = std::move(send_buffer_);
+                send_buffer_.clear();
+                has_pending_send_ = false;
+                context_->note_sent(message.size());
+                send_exact(socket_, std::move(message));
+            }
+
+            EmpTlsForkContext* context_ = nullptr;
+            cp::Socket socket_;
+            std::vector<unsigned char> send_buffer_;
+            std::vector<unsigned char> recv_buffer_;
+            std::size_t recv_offset_ = 0;
+            bool has_pending_send_ = false;
+            std::mutex io_mutex_;
+    };
+
+    enum class EmpOutputMode
+    {
+        Public,
+        AliceMasked
+    };
+
+    struct EmpCircuitSpec
+    {
+        std::size_t job_count = 0;
+        std::size_t secret_offset_bytes = 0;
+        std::size_t output_bytes = 0;
+        EmpOutputMode output_mode = EmpOutputMode::Public;
+    };
+
+    std::string emp_circuit_mode_name(EmpOutputMode mode)
+    {
+        switch (mode)
+        {
+            case EmpOutputMode::Public:
+                return "public";
+            case EmpOutputMode::AliceMasked:
+                return "alice-masked";
+        }
+        throw std::runtime_error("Unknown EMP output mode");
+    }
+
+    class EmpShaBatchCircuitBuilder
+    {
+        public:
+            explicit EmpShaBatchCircuitBuilder(const EmpCircuitSpec& spec)
+                : spec_(spec)
+            {
+                if (spec_.job_count == 0)
+                {
+                    throw std::runtime_error("EMP SHA batch circuit requires at least one job");
+                }
+                if (spec_.output_bytes == 0 || spec_.output_bytes > 32)
+                {
+                    throw std::runtime_error("EMP SHA batch circuit has invalid output size");
+                }
+                if (spec_.secret_offset_bytes + N > 128)
+                {
+                    throw std::runtime_error("EMP SHA batch circuit secret offset is out of range");
+                }
+
+                bob_input_.resize(spec_.job_count * 128 * 8);
+                circuit_.addInputBundle(bob_input_);
+
+                const std::size_t alice_bits_per_job =
+                    (N + (spec_.output_mode == EmpOutputMode::AliceMasked
+                              ? spec_.output_bytes
+                              : 0)) *
+                    8;
+                alice_input_.resize(spec_.job_count * alice_bits_per_job);
+                circuit_.addInputBundle(alice_input_);
+
+                outputs_.resize(spec_.job_count * spec_.output_bytes * 8);
+                circuit_.addOutputBundle(outputs_);
+
+                for (std::size_t job = 0; job < spec_.job_count; ++job)
+                {
+                    build_job(job);
+                }
+            }
+
+            const BetaCircuit& circuit() const
+            {
+                return circuit_;
+            }
+
+        private:
+            BetaCircuit circuit_;
+            BetaLibrary library_;
+            EmpCircuitSpec spec_;
+            BetaBundle bob_input_;
+            BetaBundle alice_input_;
+            BetaBundle outputs_;
+            BetaWire zero_wire_ = 0;
+
+            BetaBundle make_temp_word()
+            {
+                BetaBundle out(32);
+                circuit_.addTempWireBundle(out);
+                return out;
+            }
+
+            BetaBundle make_const_word(std::uint32_t value)
+            {
+                BetaBundle out(32);
+                circuit_.addTempWireBundle(out);
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    circuit_.addConst(
+                        out[bit],
+                        static_cast<unsigned char>((value >> bit) & 1u));
+                }
+                return out;
+            }
+
+            BetaWire xor_wire(BetaWire lhs, BetaWire rhs)
+            {
+                BetaWire out = 0;
+                circuit_.addTempWire(out);
+                circuit_.addGate(lhs, rhs, GateType::Xor, out);
+                return out;
+            }
+
+            std::array<BetaBundle, 8> make_temp_state_words()
+            {
+                std::array<BetaBundle, 8> out{};
+                for (auto& word : out)
+                {
+                    word = make_temp_word();
+                }
+                return out;
+            }
+
+            BetaBundle xor_word(const BetaBundle& lhs, const BetaBundle& rhs)
+            {
+                BetaBundle out = make_temp_word();
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    circuit_.addGate(lhs[bit], rhs[bit], GateType::Xor, out[bit]);
+                }
+                return out;
+            }
+
+            BetaBundle not_word(const BetaBundle& value)
+            {
+                BetaBundle out = make_temp_word();
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    circuit_.addInvert(value[bit], out[bit]);
+                }
+                return out;
+            }
+
+            BetaBundle rotr_word(const BetaBundle& value, std::size_t amount)
+            {
+                BetaBundle out(32);
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    out[bit] = value[(bit + amount) % 32];
+                }
+                return out;
+            }
+
+            BetaBundle shr_word(const BetaBundle& value, std::size_t amount)
+            {
+                BetaBundle out(32);
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    out[bit] = (bit + amount < 32) ? value[bit + amount]
+                                                   : zero_wire_;
+                }
+                return out;
+            }
+
+            BetaBundle add_word(const BetaBundle& lhs, const BetaBundle& rhs)
+            {
+                BetaBundle out = make_temp_word();
+                add_word_into(lhs, rhs, out);
+                return out;
+            }
+
+            void add_word_into(
+                const BetaBundle& lhs,
+                const BetaBundle& rhs,
+                BetaBundle& out)
+            {
+                BetaBundle temps;
+                library_.add_build(
+                    circuit_,
+                    lhs,
+                    rhs,
+                    out,
+                    temps,
+                    BetaLibrary::IntType::Unsigned,
+                    BetaLibrary::Optimized::Depth);
+            }
+
+            BetaBundle ch_word(
+                const BetaBundle& x,
+                const BetaBundle& y,
+                const BetaBundle& z)
+            {
+                BetaBundle out = make_temp_word();
+                auto not_x = not_word(x);
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    BetaWire xy = 0;
+                    BetaWire nz = 0;
+                    circuit_.addTempWire(xy);
+                    circuit_.addTempWire(nz);
+                    circuit_.addGate(x[bit], y[bit], GateType::And, xy);
+                    circuit_.addGate(not_x[bit], z[bit], GateType::And, nz);
+                    circuit_.addGate(xy, nz, GateType::Xor, out[bit]);
+                }
+                return out;
+            }
+
+            BetaBundle maj_word(
+                const BetaBundle& x,
+                const BetaBundle& y,
+                const BetaBundle& z)
+            {
+                BetaBundle out = make_temp_word();
+                auto x_xor_y = xor_word(x, y);
+                for (std::size_t bit = 0; bit < 32; ++bit)
+                {
+                    BetaWire xy = 0;
+                    BetaWire zxory = 0;
+                    circuit_.addTempWire(xy);
+                    circuit_.addTempWire(zxory);
+                    circuit_.addGate(x[bit], y[bit], GateType::And, xy);
+                    circuit_.addGate(z[bit], x_xor_y[bit], GateType::And, zxory);
+                    circuit_.addGate(xy, zxory, GateType::Xor, out[bit]);
+                }
+                return out;
+            }
+
+            BetaBundle big_sigma0(const BetaBundle& value)
+            {
+                return xor_word(
+                    xor_word(rotr_word(value, 2), rotr_word(value, 13)),
+                    rotr_word(value, 22));
+            }
+
+            BetaBundle big_sigma1(const BetaBundle& value)
+            {
+                return xor_word(
+                    xor_word(rotr_word(value, 6), rotr_word(value, 11)),
+                    rotr_word(value, 25));
+            }
+
+            BetaBundle small_sigma0(const BetaBundle& value)
+            {
+                return xor_word(
+                    xor_word(rotr_word(value, 7), rotr_word(value, 18)),
+                    shr_word(value, 3));
+            }
+
+            BetaBundle small_sigma1(const BetaBundle& value)
+            {
+                return xor_word(
+                    xor_word(rotr_word(value, 17), rotr_word(value, 19)),
+                    shr_word(value, 10));
+            }
+
+            void compress_block_into(
+                const std::array<BetaBundle, 8>& initial_state,
+                const std::array<BetaBundle, 16>& block_words,
+                std::array<BetaBundle, 8>& out)
+            {
+                std::array<BetaBundle, 64> schedule{};
+                for (std::size_t i = 0; i < 16; ++i)
+                {
+                    schedule[i] = block_words[i];
+                }
+                for (std::size_t i = 16; i < 64; ++i)
+                {
+                    auto word = add_word(
+                        small_sigma1(schedule[i - 2]),
+                        schedule[i - 7]);
+                    word = add_word(word, small_sigma0(schedule[i - 15]));
+                    word = add_word(word, schedule[i - 16]);
+                    schedule[i] = word;
+                }
+
+                auto a = initial_state[0];
+                auto b = initial_state[1];
+                auto c = initial_state[2];
+                auto d = initial_state[3];
+                auto e = initial_state[4];
+                auto f = initial_state[5];
+                auto g = initial_state[6];
+                auto h = initial_state[7];
+
+                std::array<BetaBundle, 64> round_constants{};
+                for (std::size_t i = 0; i < 64; ++i)
+                {
+                    round_constants[i] = make_const_word(SHA256_K_WORDS[i]);
+                }
+
+                for (std::size_t i = 0; i < 64; ++i)
+                {
+                    auto t1 = add_word(h, big_sigma1(e));
+                    t1 = add_word(t1, ch_word(e, f, g));
+                    t1 = add_word(t1, round_constants[i]);
+                    t1 = add_word(t1, schedule[i]);
+
+                    auto t2 = add_word(big_sigma0(a), maj_word(a, b, c));
+
+                    h = g;
+                    g = f;
+                    f = e;
+                    e = add_word(d, t1);
+                    d = c;
+                    c = b;
+                    b = a;
+                    a = add_word(t1, t2);
+                }
+
+                add_word_into(initial_state[0], a, out[0]);
+                add_word_into(initial_state[1], b, out[1]);
+                add_word_into(initial_state[2], c, out[2]);
+                add_word_into(initial_state[3], d, out[3]);
+                add_word_into(initial_state[4], e, out[4]);
+                add_word_into(initial_state[5], f, out[5]);
+                add_word_into(initial_state[6], g, out[6]);
+                add_word_into(initial_state[7], h, out[7]);
+            }
+
+            std::size_t alice_job_bits() const
+            {
+                return (N + (spec_.output_mode == EmpOutputMode::AliceMasked
+                                 ? spec_.output_bytes
+                                 : 0)) *
+                    8;
+            }
+
+            std::size_t secret_input_bit_index(
+                std::size_t secret_offset_bytes,
+                std::size_t secret_bit)
+            {
+                const std::size_t byte_index = secret_offset_bytes + secret_bit / 8;
+                const std::size_t word_index = byte_index / 4;
+                const std::size_t byte_in_word = byte_index % 4;
+                return word_index * 32 + (3 - byte_in_word) * 8 + (secret_bit % 8);
+            }
+
+            std::size_t digest_output_bit_index(std::size_t output_bit) const
+            {
+                const std::size_t byte_index = output_bit / 8;
+                const std::size_t bit_in_byte = output_bit % 8;
+                const std::size_t word_index = byte_index / 4;
+                const std::size_t byte_in_word = byte_index % 4;
+                return word_index * 32 + (3 - byte_in_word) * 8 + bit_in_byte;
+            }
+
+            void build_job(std::size_t job)
+            {
+                if (job == 0)
+                {
+                    circuit_.addTempWire(zero_wire_);
+                    circuit_.addConst(zero_wire_, 0);
+                }
+
+                const std::size_t bob_base = job * 128 * 8;
+                const std::size_t alice_base = job * alice_job_bits();
+
+                std::array<BetaBundle, 32> inputs{};
+                for (std::size_t word = 0; word < 32; ++word)
+                {
+                    inputs[word] = BetaBundle(32);
+                    for (std::size_t bit = 0; bit < 32; ++bit)
+                    {
+                        inputs[word][bit] = bob_input_[bob_base + word * 32 + bit];
+                    }
+                }
+
+                for (std::size_t bit = 0; bit < N * 8; ++bit)
+                {
+                    const std::size_t message_bit =
+                        secret_input_bit_index(spec_.secret_offset_bytes, bit);
+                    const std::size_t word = message_bit / 32;
+                    const std::size_t word_bit = message_bit % 32;
+                    inputs[word][word_bit] = xor_wire(
+                        inputs[word][word_bit],
+                        alice_input_[alice_base + bit]);
+                }
+
+                std::array<BetaBundle, 8> iv_words{};
+                for (std::size_t i = 0; i < 8; ++i)
+                {
+                    iv_words[i] = make_const_word(SHA256_IV_WORDS[i]);
+                }
+
+                std::array<BetaBundle, 16> block0{};
+                std::array<BetaBundle, 16> block1{};
+                for (std::size_t i = 0; i < 16; ++i)
+                {
+                    block0[i] = inputs[i];
+                    block1[i] = inputs[16 + i];
+                }
+
+                auto state = make_temp_state_words();
+                compress_block_into(iv_words, block0, state);
+                std::array<BetaBundle, 8> digest_words{};
+                for (auto& word : digest_words)
+                {
+                    word = make_temp_word();
+                }
+                compress_block_into(state, block1, digest_words);
+
+                const std::size_t output_bits = spec_.output_bytes * 8;
+                const std::size_t mask_base = alice_base + N * 8;
+                for (std::size_t bit = 0; bit < output_bits; ++bit)
+                {
+                    const std::size_t digest_bit = digest_output_bit_index(bit);
+                    const std::size_t word = digest_bit / 32;
+                    const std::size_t word_bit = digest_bit % 32;
+                    BetaWire out_wire = digest_words[word][word_bit];
+                    if (spec_.output_mode == EmpOutputMode::AliceMasked)
+                    {
+                        out_wire = xor_wire(
+                            out_wire,
+                            alice_input_[mask_base + bit]);
+                    }
+                    circuit_.addCopy(
+                        out_wire,
+                        outputs_[job * output_bits + bit]);
+                }
+            }
+    };
+
+    LocalSha256TwoBlockJob make_full_prf_job(
+        const std::array<unsigned char, N>& prf_share,
+        const unsigned char* pk_seed,
+        const std::vector<unsigned char>& message)
+    {
+        const auto layout = MPC::build_stateful_prf_msg_layout(pk_seed, message);
+        LocalSha256TwoBlockJob job{};
+        job.block0 = layout.block0_template;
+        job.block1 = layout.block1;
+        std::memcpy(job.block0.data(), prf_share.data(), prf_share.size());
+        return job;
+    }
+
+    LocalSha256TwoBlockJob make_full_chain_job(
+        const MPC::StatefulChainHashLayout& layout,
+        const unsigned char* local_secret)
+    {
+        LocalSha256TwoBlockJob job{};
+        job.block0 = layout.block0;
+        job.block1 = layout.block1_template;
+        std::memcpy(job.block1.data() + 32, local_secret, N);
+        return job;
+    }
+
+    LocalSha256TwoBlockJob make_full_stateful_only_sl_job(
+        const std::array<unsigned char, N>& wots_start_share_seed,
+        const std::array<unsigned char, N>& pk_seed)
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
+        constexpr std::size_t kLabelLen = sizeof(kLabel) - 1;
+        constexpr std::size_t kMessageLen = kLabelLen + N + N;
+
+        LocalSha256TwoBlockJob job{};
+        std::size_t offset = 0;
+        for (std::size_t i = 0; i < kLabelLen; ++i, ++offset)
+        {
+            set_job_message_byte(
+                job,
+                offset,
+                static_cast<unsigned char>(kLabel[i]));
+        }
+        for (std::size_t i = 0; i < N; ++i, ++offset)
+        {
+            set_job_message_byte(job, offset, pk_seed[i]);
+        }
+        for (std::size_t i = 0; i < N; ++i, ++offset)
+        {
+            set_job_message_byte(job, offset, wots_start_share_seed[i]);
+        }
+
+        set_job_message_byte(job, kMessageLen, 0x80);
+        const std::uint64_t bit_len =
+            static_cast<std::uint64_t>(kMessageLen) * 8u;
+        for (std::size_t i = 0; i < 8; ++i)
+        {
+            set_job_message_byte(
+                job,
+                120 + i,
+                static_cast<unsigned char>(
+                    (bit_len >> (56 - 8 * i)) & 0xffu));
+        }
+        return job;
+    }
+
+    std::vector<unsigned char> flatten_two_block_job_bits(
+        const LocalSha256TwoBlockJob& job)
+    {
+        std::vector<unsigned char> bits;
+        bits.reserve(128 * 8);
+        for (std::size_t input_bundle_index = 0; input_bundle_index < 32; ++input_bundle_index)
+        {
+            for (std::size_t bit = 0; bit < 32; ++bit)
+            {
+                const auto& block = input_bundle_index < 16 ? job.block0 : job.block1;
+                const std::size_t word_index = input_bundle_index % 16;
+                const std::size_t base = word_index * 4;
+                const std::size_t source_byte = base + (3 - (bit / 8));
+                const std::size_t source_bit = bit % 8;
+                bits.push_back(
+                    static_cast<unsigned char>(
+                        (block[source_byte] >> source_bit) & 1u));
+            }
+        }
+        return bits;
+    }
+
+    void fill_bits_from_bytes(
+        bool* dst,
+        const unsigned char* src,
+        std::size_t byte_count)
+    {
+        for (std::size_t i = 0; i < byte_count * 8; ++i)
+        {
+            dst[i] = ((src[i / 8] >> (i % 8)) & 1u) != 0;
+        }
+    }
+
+    std::vector<unsigned char> output_bits_to_bytes(
+        const bool* bits,
+        std::size_t byte_count)
+    {
+        std::vector<unsigned char> out(byte_count, 0);
+        for (std::size_t i = 0; i < byte_count * 8; ++i)
+        {
+            if (bits[i])
+            {
+                out[i / 8] |= static_cast<unsigned char>(1u << (i % 8));
+            }
+        }
+        return out;
+    }
+
+    std::array<unsigned char, N> extract_secret_segment(
+        const LocalSha256TwoBlockJob& job,
+        std::size_t secret_offset_bytes)
+    {
+        if (secret_offset_bytes + N > 128)
+        {
+            throw std::runtime_error("secret segment is out of range");
+        }
+
+        std::array<unsigned char, N> out{};
+        for (std::size_t i = 0; i < N; ++i)
+        {
+            const std::size_t offset = secret_offset_bytes + i;
+            out[i] =
+                (offset < 64) ? job.block0[offset] : job.block1[offset - 64];
+        }
+        return out;
+    }
+
+    int parse_port_from_endpoint(const std::string& endpoint)
+    {
+        const auto pos = endpoint.rfind(':');
+        if (pos == std::string::npos)
+        {
+            return 0;
+        }
+        return std::stoi(endpoint.substr(pos + 1));
+    }
+
+    std::filesystem::path emp_sha_circuit_path(const EmpCircuitSpec& spec)
+    {
+        constexpr char kCircuitVersion[] = "v2";
+        auto root =
+            std::filesystem::temp_directory_path() /
+            "shrincs-emp-ag2pc-circuits";
+        std::filesystem::create_directories(root);
+        std::ostringstream name;
+        name
+            << "sha2b-" << kCircuitVersion
+            << "-j" << spec.job_count
+            << "-secret" << spec.secret_offset_bytes
+            << "-out" << spec.output_bytes
+            << "-" << emp_circuit_mode_name(spec.output_mode)
+            << ".bristol";
+        return root / name.str();
+    }
+
+    std::filesystem::path ensure_emp_sha_circuit(const EmpCircuitSpec& spec)
+    {
+        static std::mutex mutex;
+        static std::vector<std::pair<std::string, std::filesystem::path>> cache;
+
+        std::ostringstream key;
+        key
+            << spec.job_count << ":"
+            << spec.secret_offset_bytes << ":"
+            << spec.output_bytes << ":"
+            << emp_circuit_mode_name(spec.output_mode);
+        const auto key_string = key.str();
+
+        std::lock_guard<std::mutex> lock(mutex);
+        for (const auto& entry : cache)
+        {
+            if (entry.first == key_string)
+            {
+                return entry.second;
+            }
+        }
+
+        const auto path = emp_sha_circuit_path(spec);
+        if (!std::filesystem::exists(path))
+        {
+            if (oneshot_debug_enabled())
+            {
+                std::cerr
+                    << "emp_circuit_build_path=" << path.string()
+                    << " job_count=" << spec.job_count
+                    << " secret_offset_bytes=" << spec.secret_offset_bytes
+                    << " output_bytes=" << spec.output_bytes
+                    << " mode=" << emp_circuit_mode_name(spec.output_mode)
+                    << "\n";
+            }
+            EmpShaBatchCircuitBuilder builder(spec);
+            std::ofstream out(path, std::ios::binary | std::ios::trunc);
+            if (!out)
+            {
+                throw std::runtime_error(
+                    "Unable to open EMP SHA circuit path: " + path.string());
+            }
+            builder.circuit().writeBristol(out);
+            if (oneshot_debug_enabled())
+            {
+                std::cerr << "emp_circuit_built_path=" << path.string() << "\n";
+            }
+        }
+        cache.emplace_back(key_string, path);
+        return cache.back().second;
+    }
+
+    std::vector<std::vector<unsigned char>> emp_public_sha256_two_block_batch(
+        uint32_t party_index,
+        cp::Socket& session_socket,
+        const std::string& peer_addr,
+        const std::vector<LocalSha256TwoBlockJob>& jobs,
+        std::size_t secret_offset_bytes,
+        std::size_t output_bytes,
+        EmpShaMetrics* metrics)
+    {
+        if (jobs.empty())
+        {
+            if (metrics != nullptr)
+            {
+                *metrics = EmpShaMetrics{};
+            }
+            return {};
+        }
+
+        const EmpCircuitSpec spec{
+            jobs.size(),
+            secret_offset_bytes,
+            output_bytes,
+            EmpOutputMode::AliceMasked};
+        const auto circuit_path = ensure_emp_sha_circuit(spec);
+        if (oneshot_debug_enabled())
+        {
+            std::cerr
+                << "emp_public_load_path=" << circuit_path.string()
+                << " party_index=" << party_index
+                << " job_count=" << jobs.size()
+                << "\n";
+        }
+        emp::BristolFormat circuit(circuit_path.c_str());
+        if (oneshot_debug_enabled())
+        {
+            std::cerr
+                << "emp_public_loaded_gates=" << circuit.num_gate
+                << " wires=" << circuit.num_wire
+                << " n1=" << circuit.n1
+                << " n2=" << circuit.n2
+                << " n3=" << circuit.n3
+                << "\n";
+        }
+        const auto total_start = std::chrono::steady_clock::now();
+
+        EmpTlsForkContext emp_context(
+            party_index,
+            session_socket.fork(),
+            peer_addr,
+            parse_port_from_endpoint(peer_addr));
+        ScopedEmpTlsForkContext context_scope(emp_context);
+        ScopedCapturedStdout captured_stdout;
+        EmpTlsForkIO io(
+            party_index == 0 ? nullptr : peer_addr.c_str(),
+            parse_port_from_endpoint(peer_addr),
+            true);
+        io.set_nodelay();
+
+        emp::C2PC<EmpTlsForkIO> twopc(
+            &io,
+            party_index == 0 ? emp::ALICE : emp::BOB,
+            &circuit);
+        io.flush();
+        if (oneshot_debug_enabled())
+        {
+            std::cerr << "emp_public_c2pc_ready party_index=" << party_index << "\n";
+        }
+
+        const auto fi_start = std::chrono::steady_clock::now();
+        twopc.function_independent();
+        io.flush();
+        const auto fi_end = std::chrono::steady_clock::now();
+        if (oneshot_debug_enabled())
+        {
+            std::cerr << "emp_public_fi_done party_index=" << party_index << "\n";
+        }
+
+        const auto fd_start = std::chrono::steady_clock::now();
+        twopc.function_dependent();
+        io.flush();
+        const auto fd_end = std::chrono::steady_clock::now();
+        if (oneshot_debug_enabled())
+        {
+            std::cerr << "emp_public_fd_done party_index=" << party_index << "\n";
+        }
+
+        std::unique_ptr<bool[]> input(
+            new bool[static_cast<std::size_t>(circuit.n1 + circuit.n2)]{});
+        std::vector<std::vector<unsigned char>> local_shares(jobs.size());
+        if (party_index == 0)
+        {
+            const std::size_t bits_per_job = N * 8 + output_bytes * 8;
+            for (std::size_t job = 0; job < jobs.size(); ++job)
+            {
+                const auto secret =
+                    extract_secret_segment(jobs[job], secret_offset_bytes);
+                fill_bits_from_bytes(
+                    input.get() + circuit.n1 + job * bits_per_job,
+                    secret.data(),
+                    N);
+                local_shares[job].resize(output_bytes);
+                SHRINCS::generate_random_bytes(
+                    local_shares[job].data(),
+                    local_shares[job].size());
+                fill_bits_from_bytes(
+                    input.get() + circuit.n1 + job * bits_per_job + N * 8,
+                    local_shares[job].data(),
+                    output_bytes);
+            }
+        }
+        else
+        {
+            for (std::size_t job = 0; job < jobs.size(); ++job)
+            {
+                const auto bits = flatten_two_block_job_bits(jobs[job]);
+                for (std::size_t i = 0; i < bits.size(); ++i)
+                {
+                    input[job * 128 * 8 + i] = bits[i] != 0;
+                }
+            }
+        }
+
+        std::unique_ptr<bool[]> output(
+            new bool[static_cast<std::size_t>(circuit.n3)]{});
+        const auto online_start = std::chrono::steady_clock::now();
+        twopc.online(input.get(), output.get(), false);
+        io.flush();
+        const auto online_end = std::chrono::steady_clock::now();
+        if (oneshot_debug_enabled())
+        {
+            std::cerr << "emp_public_online_done party_index=" << party_index << "\n";
+        }
+
+        if (!captured_stdout.str().empty())
+        {
+            std::cerr << captured_stdout.str();
+        }
+
+        if (metrics != nullptr)
+        {
+            metrics->job_count = jobs.size();
+            metrics->sent_bytes = emp_context.bytes_sent();
+            metrics->received_bytes = emp_context.bytes_received();
+            metrics->function_independent_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    fi_end - fi_start).count();
+            metrics->function_dependent_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    fd_end - fd_start).count();
+            metrics->online_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    online_end - online_start).count();
+            metrics->total_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    online_end - total_start).count();
+            metrics->circuit_gates = circuit.num_gate;
+            metrics->circuit_wires = circuit.num_wire;
+        }
+
+        if (party_index == 1)
+        {
+            const std::size_t job_bits = output_bytes * 8;
+            for (std::size_t job = 0; job < jobs.size(); ++job)
+            {
+                local_shares[job] = output_bits_to_bytes(
+                    output.get() + job * job_bits,
+                    output_bytes);
+            }
+        }
+
+        std::vector<unsigned char> flat_local_share(
+            jobs.size() * output_bytes,
+            0);
+        for (std::size_t job = 0; job < jobs.size(); ++job)
+        {
+            std::copy(
+                local_shares[job].begin(),
+                local_shares[job].end(),
+                flat_local_share.begin() + job * output_bytes);
+        }
+        auto reveal_socket = session_socket.fork();
+        const auto flat_remote_share = exchange_bytes(
+            reveal_socket,
+            party_index,
+            flat_local_share);
+        if (flat_remote_share.size() != flat_local_share.size())
+        {
+            throw std::runtime_error("peer returned malformed EMP public share");
+        }
+
+        std::vector<std::vector<unsigned char>> outputs(jobs.size());
+        for (std::size_t job = 0; job < jobs.size(); ++job)
+        {
+            outputs[job].resize(output_bytes);
+            for (std::size_t i = 0; i < output_bytes; ++i)
+            {
+                outputs[job][i] =
+                    flat_local_share[job * output_bytes + i] ^
+                    flat_remote_share[job * output_bytes + i];
+            }
+        }
+        return outputs;
+    }
+
+    std::vector<unsigned char> compute_local_stateful_chain_cache_share_emp(
+        uint32_t party_index,
+        cp::Socket& session_socket,
+        const std::string& peer_addr,
+        const std::array<unsigned char, N>& wots_start_share_seed,
+        const std::array<unsigned char, N>& pk_seed,
+        uint32_t max_stateful_q,
+        EmpShaMetrics* metrics)
+    {
+        if (max_stateful_q != 1)
+        {
+            throw std::runtime_error(
+                "EMP-ag2pc one-shot setup currently supports only max_stateful_q=1");
+        }
+        if (L != 64 || W != 4)
+        {
+            throw std::runtime_error(
+                "EMP-ag2pc one-shot setup currently supports only SHRINCS_L");
+        }
+
+        std::vector<unsigned char> cache(
+            static_cast<std::size_t>(HSF + 1) * L * W * N,
+            0);
+        std::vector<unsigned char> current(static_cast<std::size_t>(L) * N, 0);
+        MPC::derive_wots_start_share_batch(
+            wots_start_share_seed.data(),
+            pk_seed.data(),
+            1,
+            true,
+            current.data());
+        for (uint32_t chain = 0; chain < L; ++chain)
+        {
+            std::memcpy(
+                cache.data() + MPC::stateful_chain_cache_offset(1, chain, 0),
+                current.data() + static_cast<std::size_t>(chain) * N,
+                N);
+        }
+
+        EmpShaMetrics total_metrics{};
+        for (uint32_t step = 1; step < W; ++step)
+        {
+            std::vector<LocalSha256TwoBlockJob> jobs;
+            jobs.reserve(L);
+            std::vector<std::array<unsigned char, N>> masks(L);
+            for (uint32_t chain = 0; chain < L; ++chain)
+            {
+                const auto layout =
+                    MPC::build_stateful_chain_step_layout(
+                        pk_seed.data(),
+                        1,
+                        chain,
+                        step - 1);
+                jobs.push_back(
+                    make_full_chain_job(
+                        layout,
+                        current.data() + static_cast<std::size_t>(chain) * N));
+            }
+
+            std::vector<std::vector<unsigned char>> remote_outputs;
+            {
+                const EmpCircuitSpec spec{
+                    jobs.size(),
+                    96,
+                    N,
+                    EmpOutputMode::AliceMasked};
+                const auto circuit_path = ensure_emp_sha_circuit(spec);
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_load_path=" << circuit_path.string()
+                        << " party_index=" << party_index
+                        << " step=" << step
+                        << " job_count=" << jobs.size()
+                        << "\n";
+                }
+                emp::BristolFormat circuit(circuit_path.c_str());
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_loaded_gates=" << circuit.num_gate
+                        << " wires=" << circuit.num_wire
+                        << " n1=" << circuit.n1
+                        << " n2=" << circuit.n2
+                        << " n3=" << circuit.n3
+                        << "\n";
+                }
+                const auto total_start = std::chrono::steady_clock::now();
+
+                EmpTlsForkContext emp_context(
+                    party_index,
+                    session_socket.fork(),
+                    peer_addr,
+                    parse_port_from_endpoint(peer_addr));
+                ScopedEmpTlsForkContext context_scope(emp_context);
+                ScopedCapturedStdout captured_stdout;
+                EmpTlsForkIO io(
+                    party_index == 0 ? nullptr : peer_addr.c_str(),
+                    parse_port_from_endpoint(peer_addr),
+                    true);
+                io.set_nodelay();
+
+                emp::C2PC<EmpTlsForkIO> twopc(
+                    &io,
+                    party_index == 0 ? emp::ALICE : emp::BOB,
+                    &circuit);
+                io.flush();
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_c2pc_ready party_index=" << party_index
+                        << " step=" << step
+                        << "\n";
+                }
+
+                const auto fi_start = std::chrono::steady_clock::now();
+                twopc.function_independent();
+                io.flush();
+                const auto fi_end = std::chrono::steady_clock::now();
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_fi_done party_index=" << party_index
+                        << " step=" << step
+                        << "\n";
+                }
+
+                const auto fd_start = std::chrono::steady_clock::now();
+                twopc.function_dependent();
+                io.flush();
+                const auto fd_end = std::chrono::steady_clock::now();
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_fd_done party_index=" << party_index
+                        << " step=" << step
+                        << "\n";
+                }
+
+                std::unique_ptr<bool[]> input(
+                    new bool[static_cast<std::size_t>(circuit.n1 + circuit.n2)]{});
+                if (party_index == 0)
+                {
+                    const std::size_t bits_per_job = N * 8 + N * 8;
+                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    {
+                        fill_bits_from_bytes(
+                            input.get() + circuit.n1 + job * bits_per_job,
+                            jobs[job].block1.data() + 32,
+                            N);
+                        SHRINCS::generate_random_bytes(masks[job].data(), N);
+                        fill_bits_from_bytes(
+                            input.get() + circuit.n1 + job * bits_per_job + N * 8,
+                            masks[job].data(),
+                            N);
+                    }
+                }
+                else
+                {
+                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    {
+                        const auto bits = flatten_two_block_job_bits(jobs[job]);
+                        for (std::size_t i = 0; i < bits.size(); ++i)
+                        {
+                            input[job * 128 * 8 + i] = bits[i] != 0;
+                        }
+                    }
+                }
+
+                std::unique_ptr<bool[]> output(
+                    new bool[static_cast<std::size_t>(circuit.n3)]{});
+                const auto online_start = std::chrono::steady_clock::now();
+                twopc.online(input.get(), output.get(), false);
+                io.flush();
+                const auto online_end = std::chrono::steady_clock::now();
+                if (oneshot_debug_enabled())
+                {
+                    std::cerr
+                        << "emp_masked_online_done party_index=" << party_index
+                        << " step=" << step
+                        << "\n";
+                }
+
+                if (!captured_stdout.str().empty())
+                {
+                    std::cerr << captured_stdout.str();
+                }
+
+                EmpShaMetrics batch_metrics{};
+                batch_metrics.job_count = jobs.size();
+                batch_metrics.sent_bytes = emp_context.bytes_sent();
+                batch_metrics.received_bytes = emp_context.bytes_received();
+                batch_metrics.function_independent_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        fi_end - fi_start).count();
+                batch_metrics.function_dependent_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        fd_end - fd_start).count();
+                batch_metrics.online_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        online_end - online_start).count();
+                batch_metrics.total_ms =
+                    std::chrono::duration_cast<std::chrono::milliseconds>(
+                        online_end - total_start).count();
+                batch_metrics.circuit_gates = circuit.num_gate;
+                batch_metrics.circuit_wires = circuit.num_wire;
+                total_metrics.job_count += batch_metrics.job_count;
+                total_metrics.sent_bytes += batch_metrics.sent_bytes;
+                total_metrics.received_bytes += batch_metrics.received_bytes;
+                total_metrics.function_independent_ms +=
+                    batch_metrics.function_independent_ms;
+                total_metrics.function_dependent_ms +=
+                    batch_metrics.function_dependent_ms;
+                total_metrics.online_ms += batch_metrics.online_ms;
+                total_metrics.total_ms += batch_metrics.total_ms;
+                total_metrics.circuit_gates = batch_metrics.circuit_gates;
+                total_metrics.circuit_wires = batch_metrics.circuit_wires;
+
+                remote_outputs.resize(jobs.size());
+                if (party_index == 1)
+                {
+                    const std::size_t job_bits = N * 8;
+                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    {
+                        remote_outputs[job] = output_bits_to_bytes(
+                            output.get() + job * job_bits,
+                            N);
+                    }
+                }
+            }
+
+            for (uint32_t chain = 0; chain < L; ++chain)
+            {
+                const std::size_t current_offset =
+                    static_cast<std::size_t>(chain) * N;
+                if (party_index == 0)
+                {
+                    std::memcpy(
+                        current.data() + current_offset,
+                        masks[chain].data(),
+                        N);
+                }
+                else
+                {
+                    std::memcpy(
+                        current.data() + current_offset,
+                        remote_outputs[chain].data(),
+                        N);
+                }
+
+                std::memcpy(
+                    cache.data() +
+                        MPC::stateful_chain_cache_offset(1, chain, step),
+                    current.data() + current_offset,
+                    N);
+            }
+        }
+
+        if (metrics != nullptr)
+        {
+            *metrics = total_metrics;
+        }
+        return cache;
+    }
+#endif
 
     std::vector<unsigned char> pack_bits(
         const std::vector<unsigned char>& bits)
@@ -1802,6 +3196,7 @@ namespace
     struct SetupArgs
     {
         uint32_t party_index = 0;
+        ShaBackend backend = ShaBackend::GMW;
         std::string public_dir;
         std::string private_dir;
         std::string bind_addr;
@@ -1815,6 +3210,7 @@ namespace
     struct SignArgs
     {
         uint32_t party_index = 0;
+        ShaBackend backend = ShaBackend::GMW;
         std::string public_dir;
         std::string private_dir;
         std::string bind_addr;
@@ -1845,6 +3241,10 @@ namespace
             if (key == "--party-index")
             {
                 args.party_index = static_cast<uint32_t>(std::stoul(value));
+            }
+            else if (key == "--backend")
+            {
+                args.backend = parse_sha_backend(value);
             }
             else if (key == "--public-dir")
             {
@@ -1917,6 +3317,10 @@ namespace
             if (key == "--party-index")
             {
                 args.party_index = static_cast<uint32_t>(std::stoul(value));
+            }
+            else if (key == "--backend")
+            {
+                args.backend = parse_sha_backend(value);
             }
             else if (key == "--public-dir")
             {
@@ -2015,7 +3419,6 @@ namespace
             args.cert_path,
             args.key_path,
             args.peer_cert_path);
-        SessionTripleCache triple_cache(args.party_index, session.socket);
         const auto remote_hello_raw = exchange_bytes(
             session.socket,
             args.party_index,
@@ -2054,35 +3457,69 @@ namespace
         store.reserve(sid, args.q, local_hello.message_hash);
         try
         {
-            DistributedSha256Metrics prf_metrics{};
-            const auto local_digests = distributed_sha256_two_block_batch(
-                triple_cache,
-                {make_local_prf_job(
-                    args.party_index,
-                    setup.local.secret_shares.prf_share,
-                    setup.shared.public_artifacts.pk.seed.data(),
-                    args.message)},
-                &prf_metrics);
-            if (local_digests.size() != 1)
-            {
-                throw std::runtime_error("unexpected distributed prf_msg output size");
-            }
-
+            const auto sign_start = std::chrono::steady_clock::now();
             std::vector<unsigned char> local_r_share(R_LEN);
-            std::memcpy(local_r_share.data(), local_digests[0].data(), R_LEN);
-            const auto remote_r_share = exchange_bytes(
-                session.socket,
-                args.party_index,
-                local_r_share);
-            if (remote_r_share.size() != R_LEN)
-            {
-                throw std::runtime_error("peer returned malformed r share");
-            }
-
             std::array<unsigned char, R_LEN> r{};
-            for (std::size_t i = 0; i < r.size(); ++i)
+            DistributedSha256Metrics prf_metrics{};
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+            EmpShaMetrics prf_emp_metrics{};
+#endif
+            if (args.backend == ShaBackend::GMW)
             {
-                r[i] = local_r_share[i] ^ remote_r_share[i];
+                SessionTripleCache triple_cache(args.party_index, session.socket);
+                const auto local_digests = distributed_sha256_two_block_batch(
+                    triple_cache,
+                    {make_local_prf_job(
+                        args.party_index,
+                        setup.local.secret_shares.prf_share,
+                        setup.shared.public_artifacts.pk.seed.data(),
+                        args.message)},
+                    &prf_metrics);
+                if (local_digests.size() != 1)
+                {
+                    throw std::runtime_error("unexpected distributed prf_msg output size");
+                }
+
+                std::memcpy(local_r_share.data(), local_digests[0].data(), R_LEN);
+                const auto remote_r_share = exchange_bytes(
+                    session.socket,
+                    args.party_index,
+                    local_r_share);
+                if (remote_r_share.size() != R_LEN)
+                {
+                    throw std::runtime_error("peer returned malformed r share");
+                }
+                for (std::size_t i = 0; i < r.size(); ++i)
+                {
+                    r[i] = local_r_share[i] ^ remote_r_share[i];
+                }
+            }
+            else if (args.backend == ShaBackend::EMP_AG2PC)
+            {
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+                const auto outputs = emp_public_sha256_two_block_batch(
+                    args.party_index,
+                    session.socket,
+                    args.peer_addr,
+                    {make_full_prf_job(
+                        setup.local.secret_shares.prf_share,
+                        setup.shared.public_artifacts.pk.seed.data(),
+                        args.message)},
+                    0,
+                    R_LEN,
+                    &prf_emp_metrics);
+                if (outputs.size() != 1 || outputs[0].size() != R_LEN)
+                {
+                    throw std::runtime_error("unexpected EMP prf_msg output size");
+                }
+                std::copy(outputs[0].begin(), outputs[0].end(), r.begin());
+#else
+                throw std::runtime_error("EMP-ag2pc backend is not available in this build");
+#endif
+            }
+            else
+            {
+                throw std::runtime_error("Unknown backend");
             }
 
             std::array<unsigned char, 32> adrs{};
@@ -2212,15 +3649,45 @@ namespace
 
             store.consume(sid);
             std::cout << local_sig_hex << "\n";
-            std::cerr
-                << "prf_msg_total_ms=" << prf_metrics.total_ms << "\n"
-                << "prf_msg_base_ot_ms=" << prf_metrics.base_ot_ms << "\n"
-                << "prf_msg_triple_ot_expand_ms=" <<
-                       prf_metrics.triple_ot_expand_ms << "\n"
-                << "prf_msg_circuit_eval_ms=" <<
-                       prf_metrics.circuit_eval_ms << "\n"
-                << "prf_msg_total_network_bytes=" <<
-                       prf_metrics.total_network_bytes << "\n";
+            const auto sign_total_ms =
+                std::chrono::duration_cast<std::chrono::milliseconds>(
+                    std::chrono::steady_clock::now() - sign_start).count();
+            std::cerr << "sign_total_ms=" << sign_total_ms << "\n";
+            if (args.backend == ShaBackend::GMW)
+            {
+                std::cerr
+                    << "prf_msg_backend=DistributedGMW_TLSPinned\n"
+                    << "prf_msg_total_ms=" << prf_metrics.total_ms << "\n"
+                    << "prf_msg_base_ot_ms=" << prf_metrics.base_ot_ms << "\n"
+                    << "prf_msg_triple_ot_expand_ms=" <<
+                           prf_metrics.triple_ot_expand_ms << "\n"
+                    << "prf_msg_circuit_eval_ms=" <<
+                           prf_metrics.circuit_eval_ms << "\n"
+                    << "prf_msg_total_network_bytes=" <<
+                           prf_metrics.total_network_bytes << "\n";
+            }
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+            else
+            {
+                std::cerr
+                    << "prf_msg_backend=EMPAg2pc_TLSPinned\n"
+                    << "prf_msg_total_ms=" << prf_emp_metrics.total_ms << "\n"
+                    << "prf_msg_function_independent_ms=" <<
+                           prf_emp_metrics.function_independent_ms << "\n"
+                    << "prf_msg_function_dependent_ms=" <<
+                           prf_emp_metrics.function_dependent_ms << "\n"
+                    << "prf_msg_online_ms=" <<
+                           prf_emp_metrics.online_ms << "\n"
+                    << "prf_msg_sent_bytes=" <<
+                           prf_emp_metrics.sent_bytes << "\n"
+                    << "prf_msg_received_bytes=" <<
+                           prf_emp_metrics.received_bytes << "\n"
+                    << "prf_msg_circuit_gates=" <<
+                           prf_emp_metrics.circuit_gates << "\n"
+                    << "prf_msg_circuit_wires=" <<
+                           prf_emp_metrics.circuit_wires << "\n";
+            }
+#endif
             return 0;
         }
         catch (...)
@@ -2256,7 +3723,6 @@ namespace
             args.cert_path,
             args.key_path,
             args.peer_cert_path);
-        SessionTripleCache triple_cache(args.party_index, session.socket);
         const auto remote_hello_raw = exchange_bytes(
             session.socket,
             args.party_index,
@@ -2296,12 +3762,39 @@ namespace
 
         const auto stateful_start = std::chrono::steady_clock::now();
         DistributedSha256Metrics stateful_metrics{};
-        auto local_cache_share = compute_local_stateful_chain_cache_share(
-            triple_cache,
-            local_secret_shares.wots_start_share_seed,
-            combined_pk_seed,
-            args.max_stateful_q,
-            &stateful_metrics);
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+        EmpShaMetrics stateful_emp_metrics{};
+#endif
+        std::vector<unsigned char> local_cache_share;
+        if (args.backend == ShaBackend::GMW)
+        {
+            SessionTripleCache triple_cache(args.party_index, session.socket);
+            local_cache_share = compute_local_stateful_chain_cache_share(
+                triple_cache,
+                local_secret_shares.wots_start_share_seed,
+                combined_pk_seed,
+                args.max_stateful_q,
+                &stateful_metrics);
+        }
+        else if (args.backend == ShaBackend::EMP_AG2PC)
+        {
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+            local_cache_share = compute_local_stateful_chain_cache_share_emp(
+                args.party_index,
+                session.socket,
+                args.peer_addr,
+                local_secret_shares.wots_start_share_seed,
+                combined_pk_seed,
+                args.max_stateful_q,
+                &stateful_emp_metrics);
+#else
+            throw std::runtime_error("EMP-ag2pc backend is not available in this build");
+#endif
+        }
+        else
+        {
+            throw std::runtime_error("Unknown backend");
+        }
         const auto stateful_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - stateful_start).count();
@@ -2341,31 +3834,75 @@ namespace
 
         const auto sl_start = std::chrono::steady_clock::now();
         DistributedSha256Metrics sl_metrics{};
-        const auto sl_outputs = distributed_sha256_two_block_batch(
-            triple_cache,
-            {make_local_stateful_only_sl_job(
-                args.party_index,
-                local_secret_shares.wots_start_share_seed,
-                combined_pk_seed)},
-            &sl_metrics);
-        if (sl_outputs.size() != 1)
-        {
-            throw std::runtime_error("unexpected distributed sl output size");
-        }
-        std::vector<unsigned char> local_sl_share(N);
-        std::memcpy(local_sl_share.data(), sl_outputs[0].data(), N);
-        const auto remote_sl_share = exchange_bytes(
-            session.socket,
-            args.party_index,
-            local_sl_share);
-        if (remote_sl_share.size() != N)
-        {
-            throw std::runtime_error("peer returned malformed sl share");
-        }
         std::array<unsigned char, N> sl{};
-        for (std::size_t i = 0; i < sl.size(); ++i)
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+        EmpShaMetrics sl_emp_metrics{};
+#endif
+        bool public_sl_used_emp = false;
+        if (args.backend == ShaBackend::GMW)
         {
-            sl[i] = local_sl_share[i] ^ remote_sl_share[i];
+            SessionTripleCache triple_cache(args.party_index, session.socket);
+            const auto sl_outputs = distributed_sha256_two_block_batch(
+                triple_cache,
+                {make_local_stateful_only_sl_job(
+                    args.party_index,
+                    local_secret_shares.wots_start_share_seed,
+                    combined_pk_seed)},
+                &sl_metrics);
+            if (sl_outputs.size() != 1)
+            {
+                throw std::runtime_error("unexpected distributed sl output size");
+            }
+            std::vector<unsigned char> local_sl_share(N);
+            std::memcpy(local_sl_share.data(), sl_outputs[0].data(), N);
+            const auto remote_sl_share = exchange_bytes(
+                session.socket,
+                args.party_index,
+                local_sl_share);
+            if (remote_sl_share.size() != N)
+            {
+                throw std::runtime_error("peer returned malformed sl share");
+            }
+            for (std::size_t i = 0; i < sl.size(); ++i)
+            {
+                sl[i] = local_sl_share[i] ^ remote_sl_share[i];
+            }
+        }
+        else
+        {
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+            // Keep the one-shot stateful-only SL hash on the known-correct GMW
+            // path until the EMP public-output path handles the unaligned
+            // secret-at-byte-43 layout correctly.
+            SessionTripleCache triple_cache(args.party_index, session.socket);
+            const auto sl_outputs = distributed_sha256_two_block_batch(
+                triple_cache,
+                {make_local_stateful_only_sl_job(
+                    args.party_index,
+                    local_secret_shares.wots_start_share_seed,
+                    combined_pk_seed)},
+                &sl_metrics);
+            if (sl_outputs.size() != 1)
+            {
+                throw std::runtime_error("unexpected distributed sl output size");
+            }
+            std::vector<unsigned char> local_sl_share(N);
+            std::memcpy(local_sl_share.data(), sl_outputs[0].data(), N);
+            const auto remote_sl_share = exchange_bytes(
+                session.socket,
+                args.party_index,
+                local_sl_share);
+            if (remote_sl_share.size() != N)
+            {
+                throw std::runtime_error("peer returned malformed sl share");
+            }
+            for (std::size_t i = 0; i < sl.size(); ++i)
+            {
+                sl[i] = local_sl_share[i] ^ remote_sl_share[i];
+            }
+#else
+            throw std::runtime_error("EMP-ag2pc backend is not available in this build");
+#endif
         }
         sl[0] ^= 0x01;
         const auto sl_ms =
@@ -2447,7 +3984,12 @@ namespace
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - total_start).count();
 
-        std::cout << "backend=DistributedGMW_TLSPinned\n";
+        std::cout
+            << "backend="
+            << (args.backend == ShaBackend::GMW
+                    ? "DistributedGMW_TLSPinned"
+                    : "EMPAg2pc_TLSPinned")
+            << "\n";
         std::cout << "mode=stateful_only\n";
         std::cout << "max_stateful_q=" << args.max_stateful_q << "\n";
         std::cout << "key_id=" << shared.key_id << "\n";
@@ -2463,26 +4005,76 @@ namespace
                          artifacts.pk.root.size())
                   << "\n";
         std::cout << "stateful_wots_ms=" << stateful_ms << "\n";
-        std::cout << "stateful_wots_job_count=" << stateful_metrics.job_count
-                  << "\n";
-        std::cout << "stateful_wots_triples=" << stateful_metrics.triples_used
-                  << "\n";
-        std::cout << "stateful_wots_base_ot_ms=" << stateful_metrics.base_ot_ms
-                  << "\n";
-        std::cout << "stateful_wots_triple_ot_expand_ms="
-                  << stateful_metrics.triple_ot_expand_ms << "\n";
-        std::cout << "stateful_wots_circuit_eval_ms="
-                  << stateful_metrics.circuit_eval_ms << "\n";
-        std::cout << "stateful_wots_total_network_bytes="
-                  << stateful_metrics.total_network_bytes << "\n";
+        if (args.backend == ShaBackend::GMW)
+        {
+            std::cout << "stateful_wots_job_count=" << stateful_metrics.job_count
+                      << "\n";
+            std::cout << "stateful_wots_triples=" << stateful_metrics.triples_used
+                      << "\n";
+            std::cout << "stateful_wots_base_ot_ms=" << stateful_metrics.base_ot_ms
+                      << "\n";
+            std::cout << "stateful_wots_triple_ot_expand_ms="
+                      << stateful_metrics.triple_ot_expand_ms << "\n";
+            std::cout << "stateful_wots_circuit_eval_ms="
+                      << stateful_metrics.circuit_eval_ms << "\n";
+            std::cout << "stateful_wots_total_network_bytes="
+                      << stateful_metrics.total_network_bytes << "\n";
+        }
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+        else
+        {
+            std::cout << "stateful_wots_job_count=" << stateful_emp_metrics.job_count
+                      << "\n";
+            std::cout << "stateful_wots_function_independent_ms="
+                      << stateful_emp_metrics.function_independent_ms << "\n";
+            std::cout << "stateful_wots_function_dependent_ms="
+                      << stateful_emp_metrics.function_dependent_ms << "\n";
+            std::cout << "stateful_wots_online_ms="
+                      << stateful_emp_metrics.online_ms << "\n";
+            std::cout << "stateful_wots_sent_bytes="
+                      << stateful_emp_metrics.sent_bytes << "\n";
+            std::cout << "stateful_wots_received_bytes="
+                      << stateful_emp_metrics.received_bytes << "\n";
+            std::cout << "stateful_wots_circuit_gates="
+                      << stateful_emp_metrics.circuit_gates << "\n";
+            std::cout << "stateful_wots_circuit_wires="
+                      << stateful_emp_metrics.circuit_wires << "\n";
+        }
+#endif
         std::cout << "public_sl_ms=" << sl_ms << "\n";
-        std::cout << "public_sl_base_ot_ms=" << sl_metrics.base_ot_ms << "\n";
-        std::cout << "public_sl_triple_ot_expand_ms="
-                  << sl_metrics.triple_ot_expand_ms << "\n";
-        std::cout << "public_sl_circuit_eval_ms="
-                  << sl_metrics.circuit_eval_ms << "\n";
-        std::cout << "public_sl_total_network_bytes="
-                  << sl_metrics.total_network_bytes << "\n";
+        std::cout << "public_sl_backend="
+                  << (public_sl_used_emp ? "EMPAg2pc_TLSPinned"
+                                         : "DistributedGMW_TLSPinned")
+                  << "\n";
+        if (!public_sl_used_emp)
+        {
+            std::cout << "public_sl_base_ot_ms=" << sl_metrics.base_ot_ms << "\n";
+            std::cout << "public_sl_triple_ot_expand_ms="
+                      << sl_metrics.triple_ot_expand_ms << "\n";
+            std::cout << "public_sl_circuit_eval_ms="
+                      << sl_metrics.circuit_eval_ms << "\n";
+            std::cout << "public_sl_total_network_bytes="
+                      << sl_metrics.total_network_bytes << "\n";
+        }
+#ifdef SHRINCS_HAVE_EMP_AG2PC
+        else
+        {
+            std::cout << "public_sl_function_independent_ms="
+                      << sl_emp_metrics.function_independent_ms << "\n";
+            std::cout << "public_sl_function_dependent_ms="
+                      << sl_emp_metrics.function_dependent_ms << "\n";
+            std::cout << "public_sl_online_ms="
+                      << sl_emp_metrics.online_ms << "\n";
+            std::cout << "public_sl_sent_bytes="
+                      << sl_emp_metrics.sent_bytes << "\n";
+            std::cout << "public_sl_received_bytes="
+                      << sl_emp_metrics.received_bytes << "\n";
+            std::cout << "public_sl_circuit_gates="
+                      << sl_emp_metrics.circuit_gates << "\n";
+            std::cout << "public_sl_circuit_wires="
+                      << sl_emp_metrics.circuit_wires << "\n";
+        }
+#endif
         std::cout << "setup_total_ms=" << total_ms << "\n";
         return 0;
     }
@@ -2493,6 +4085,7 @@ namespace
         std::cerr
             << "  mpc_stateful_oneshot setup"
             << " --party-index <0|1>"
+            << " [--backend gmw|emp-ag2pc]"
             << " --public-dir <dir>"
             << " --private-dir <dir>"
             << " --bind <host:port>"
@@ -2504,6 +4097,7 @@ namespace
         std::cerr
             << "  mpc_stateful_oneshot sign"
             << " --party-index <0|1>"
+            << " [--backend gmw|emp-ag2pc]"
             << " --public-dir <dir>"
             << " --private-dir <dir>"
             << " --bind <host:port>"

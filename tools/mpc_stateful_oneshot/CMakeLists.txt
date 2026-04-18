@@ -8,6 +8,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 find_package(libOTe REQUIRED)
 find_package(OpenSSL REQUIRED COMPONENTS SSL Crypto)
+find_package(emp-ag2pc QUIET)
 
 set(SHRINCS_PARAMSET "L" CACHE STRING "SHRINCS parameter set (L or B)")
 set_property(CACHE SHRINCS_PARAMSET PROPERTY STRINGS L B)
@@ -34,18 +35,42 @@ target_compile_definitions(
     MPC_ENABLE_LIBOTE_SECURE_KERNELS
     ENABLE_CIRCUITS
 )
+if(emp-ag2pc_FOUND)
+  target_compile_definitions(
+    mpc_stateful_oneshot
+    PRIVATE
+      SHRINCS_HAVE_EMP_AG2PC
+  )
+endif()
 target_compile_options(
   mpc_stateful_oneshot
   PRIVATE
     -O1
     -Wno-deprecated-declarations
 )
+if(emp-ag2pc_FOUND AND CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|amd64)$")
+  target_compile_options(
+    mpc_stateful_oneshot
+    PRIVATE
+      -mssse3
+      -msse4.1
+      -maes
+      -mpclmul
+  )
+endif()
 target_include_directories(
   mpc_stateful_oneshot
   PRIVATE
     ../../include
     ../../.sources/libOTe/cryptoTools
 )
+if(emp-ag2pc_FOUND)
+  target_include_directories(
+    mpc_stateful_oneshot
+    PRIVATE
+      ${EMP-AG2PC_INCLUDE_DIRS}
+  )
+endif()
 target_link_libraries(
   mpc_stateful_oneshot
   PRIVATE
@@ -53,3 +78,10 @@ target_link_libraries(
     OpenSSL::SSL
     OpenSSL::Crypto
 )
+if(emp-ag2pc_FOUND)
+  target_link_libraries(
+    mpc_stateful_oneshot
+    PRIVATE
+      ${EMP-AG2PC_LIBRARIES}
+  )
+endif()

@@ -12,6 +12,26 @@ shape:
 - split local state and watermark handling;
 - verifier-compatible SHRINCS signatures.
 
+## Current Outcome
+
+The bounded implementation now works end to end on the real two-signer
+TLS-pinned runtime:
+
+- setup succeeds for `max_stateful_q=1`;
+- sign at explicit `q=1` succeeds;
+- both signers print the same signature;
+- the built-in normal verifier accepts that signature before it is printed.
+
+The remaining blocker is narrower than the original plan:
+
+- the recombined bounded cache and public auth cache match the cleartext
+  reference;
+- but the saved shared public setup still differs from the cleartext reference
+  in `public_sl`, the saved share-commitment vector, and the resulting public
+  key;
+- so the end-to-end bounded flow is real, but the setup public-artifact path
+  is not yet reference-faithful.
+
 The first bounded target is:
 
 - `SHRINCS_PARAMSET=L`

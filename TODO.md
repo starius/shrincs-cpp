@@ -2012,6 +2012,62 @@ Decision:
   around the `LeakyDeltaOT` / `IKNP` / `OTCO` stack while preserving the
   surrounding malicious garbling engine.
 
+### 66. Bounded `EMP-ag2pc` `SHRINCS_L stateful_only max_stateful_q=1`
+
+Status:
+
+- the bounded two-signer one-shot runtime now works end to end on the remote
+  x86-to-x86 TLS-pinned setup;
+- setup prints one shared public key on both sides;
+- sign at `q=1` prints the same signature on both sides;
+- the built-in normal `SHRINCS::shrincs_verify(...)` check accepts that
+  signature before either signer prints it.
+
+Latest remote figures:
+
+- setup, signer 0:
+  - `setup_total_ms=269974`
+  - `stateful_wots_ms=131752`
+  - `public_sl_ms=136167`
+  - `public_sl_backend=DistributedGMW_TLSPinned`
+- setup, signer 1:
+  - `setup_total_ms=268969`
+  - `stateful_wots_ms=132663`
+  - `public_sl_ms=136167`
+  - `public_sl_backend=DistributedGMW_TLSPinned`
+- sign, signer 0:
+  - `sign_total_ms=5692`
+  - `prf_msg_total_ms=1056`
+- sign, signer 1:
+  - `sign_total_ms=5692`
+  - `prf_msg_total_ms=1134`
+
+What is solid now:
+
+- the low-round `EMP-ag2pc` `prf_msg` path is live under the one-shot TLS
+  shell;
+- the bounded `q=1` stateful cache recombines exactly to the cleartext
+  reference;
+- the bounded public auth cache also matches the cleartext reference;
+- the real sign flow consumes `q=1` and rejects reuse through the watermark
+  store.
+
+Residual bug:
+
+- the saved shared public setup is still not scheme-identical to the current
+  cleartext reference setup;
+- the latest compare run still reports:
+  - `combined_cache_match=true`
+  - `public_auth_cache_match=true`
+  - `public_sl_match=false`
+  - `public_chain_commitments_match=false`
+  - `public_pk_match=false`
+- so this bounded runtime is now a working two-signer end-to-end path, but it
+  is not yet acceptable as the final reference-faithful `SHRINCS_L`
+  implementation;
+- the next debugging target is the bounded setup public-artifact path:
+  `public_sl` first, then the saved share-commitment vector.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks
