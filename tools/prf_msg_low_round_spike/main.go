@@ -58,6 +58,7 @@ type args struct {
 	otCertPath   string
 	otKeyPath    string
 	otPeerCert   string
+	emitBristol  string
 }
 
 type hello struct {
@@ -147,6 +148,10 @@ func run() error {
 	cfg, err := parseArgs()
 	if err != nil {
 		return err
+	}
+
+	if cfg.emitBristol != "" {
+		return emitBristolCircuit(cfg.emitBristol)
 	}
 
 	keyID, err := decodeHexFixed("key-id", cfg.keyIDHex, 32)
@@ -316,6 +321,47 @@ func run() error {
 	return nil
 }
 
+func emitBristolCircuit(path string) error {
+	pkgDir, cleanup, err := materializeMPCLPkg()
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	circ, _, err := compileCircuit(pkgDir)
+	if err != nil {
+		return err
+	}
+
+	out, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer out.Close()
+
+	if err := circ.MarshalBristol(out); err != nil {
+		return err
+	}
+	if err := out.Close(); err != nil {
+		return err
+	}
+
+	fmt.Fprintf(os.Stderr, "emit_bristol_path=%s\n", path)
+	fmt.Fprintf(os.Stderr, "emit_bristol_gates=%d\n", circ.NumGates)
+	fmt.Fprintf(os.Stderr, "emit_bristol_wires=%d\n", circ.NumWires)
+	if len(circ.Inputs) >= 2 {
+		fmt.Fprintf(os.Stderr, "emit_bristol_input0_bits=%d\n",
+			circ.Inputs[0].Type.Bits)
+		fmt.Fprintf(os.Stderr, "emit_bristol_input1_bits=%d\n",
+			circ.Inputs[1].Type.Bits)
+	}
+	if len(circ.Outputs) >= 1 {
+		fmt.Fprintf(os.Stderr, "emit_bristol_output_bits=%d\n",
+			circ.Outputs[0].Type.Bits)
+	}
+	return nil
+}
+
 func parseArgs() (args, error) {
 	var cfg args
 	flag.IntVar(&cfg.partyIndex, "party-index", -1, "party index: 0 garbler, 1 evaluator")
@@ -343,7 +389,13 @@ func parseArgs() (args, error) {
 		"local TLS private key for the pq OT helper, defaults to --key")
 	flag.StringVar(&cfg.otPeerCert, "ot-peer-cert", "",
 		"pinned peer certificate for the pq OT helper, defaults to --peer-cert")
+	flag.StringVar(&cfg.emitBristol, "emit-bristol", "",
+		"compile the embedded prf_msg kernel and write it as a Bristol circuit")
 	flag.Parse()
+
+	if cfg.emitBristol != "" {
+		return cfg, nil
+	}
 
 	if cfg.partyIndex != 0 && cfg.partyIndex != 1 {
 		return cfg, errors.New("--party-index must be 0 or 1")
