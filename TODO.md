@@ -2068,6 +2068,69 @@ Residual bug:
 - the next debugging target is the bounded setup public-artifact path:
   `public_sl` first, then the saved share-commitment vector.
 
+### 67. Bounded `EMP-ag2pc` `SHRINCS_L stateful_only max_stateful_q=16`
+
+Status:
+
+- the bounded EMP setup path now widens from `q=1` to `q=16` by batching fixed
+  WOTS steps across all active `(q, chain)` jobs;
+- the first widening attempt exposed a real cache-layout bug: step-0 chain
+  starts were copied as one contiguous `L * N` slice even though the persisted
+  cache layout is `(q, chain, step)`, not `(q, step, chain)`;
+- that bug is now fixed in both the EMP and generic stateful setup builders;
+- a local `rebuild-public-local` debug command now repairs an already-generated
+  colocated setup by:
+  - rewriting step-0 cache entries from the signer-local seeds;
+  - recomputing the shared public setup with the cleartext `stateful_only`
+    `sl` derivation;
+  - updating the signer-local `key_id` metadata to match the rebuilt public
+    bundle.
+
+Validated outcome:
+
+- after repairing the finished `q=16` setup bundle locally on the remote host,
+  the one-shot sign flow succeeds at both `q=1` and `q=16`;
+- both signers print the same signature for each `q`;
+- the built-in normal `SHRINCS::shrincs_verify(...)` check accepts both
+  signatures before either signer prints them.
+
+Latest remote figures, `SHRINCS_ONESHOT_HASH_BATCH_JOBS=64`:
+
+- setup, signer 0:
+  - `setup_total_ms=2119783` (`about 35.33 min`)
+  - `stateful_wots_ms=2116061` (`about 35.27 min`)
+  - `stateful_wots_job_count=3072`
+  - `public_sl_ms=1390`
+  - `public_sl_backend=EMPAg2pc_TLSPinned`
+- setup, signer 1:
+  - `setup_total_ms=2118778` (`about 35.31 min`)
+  - `stateful_wots_ms=2117280` (`about 35.29 min`)
+  - `stateful_wots_job_count=3072`
+  - `public_sl_ms=1389`
+  - `public_sl_backend=EMPAg2pc_TLSPinned`
+- sign at `q=1`, signer 0:
+  - `sign_total_ms=9871`
+  - `prf_msg_total_ms=1065`
+- sign at `q=1`, signer 1:
+  - `sign_total_ms=9871`
+  - `prf_msg_total_ms=1096`
+- sign at `q=16`, signer 0:
+  - `sign_total_ms=5538`
+  - `prf_msg_total_ms=1048`
+- sign at `q=16`, signer 1:
+  - `sign_total_ms=5538`
+  - `prf_msg_total_ms=1134`
+
+Current caveat:
+
+- the measured `q=16` setup bundle was not immediately sign-valid as emitted by
+  the fast EMP setup path;
+- it needed the local `rebuild-public-local` repair step because the fast EMP
+  `public_sl` setup path is still not reference-faithful;
+- so the widening of the stateful WOTS/cache work is now validated, but the
+  fully clean one-shot `q=16` setup story still depends on fixing or replacing
+  the fast EMP `public_sl` setup path.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks

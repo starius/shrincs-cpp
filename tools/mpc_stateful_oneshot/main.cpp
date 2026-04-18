@@ -2286,6 +2286,8 @@ namespace
         return outputs;
     }
 
+    std::size_t configured_setup_hash_batch_jobs();
+
     std::vector<unsigned char> compute_local_stateful_chain_cache_share_emp(
         uint32_t party_index,
         cp::Socket& session_socket,
@@ -2295,10 +2297,10 @@ namespace
         uint32_t max_stateful_q,
         EmpShaMetrics* metrics)
     {
-        if (max_stateful_q != 1)
+        if (max_stateful_q < 1 || max_stateful_q > 16)
         {
             throw std::runtime_error(
-                "EMP-ag2pc one-shot setup currently supports only max_stateful_q=1");
+                "EMP-ag2pc one-shot setup currently supports max_stateful_q in [1, 16]");
         }
         if (L != 64 || W != 4)
         {
@@ -2309,237 +2311,272 @@ namespace
         std::vector<unsigned char> cache(
             static_cast<std::size_t>(HSF + 1) * L * W * N,
             0);
-        std::vector<unsigned char> current(static_cast<std::size_t>(L) * N, 0);
-        MPC::derive_wots_start_share_batch(
-            wots_start_share_seed.data(),
-            pk_seed.data(),
-            1,
-            true,
-            current.data());
-        for (uint32_t chain = 0; chain < L; ++chain)
+        std::vector<unsigned char> current(
+            static_cast<std::size_t>(max_stateful_q) * L * N,
+            0);
+        for (uint32_t q = 1; q <= max_stateful_q; ++q)
         {
-            std::memcpy(
-                cache.data() + MPC::stateful_chain_cache_offset(1, chain, 0),
-                current.data() + static_cast<std::size_t>(chain) * N,
-                N);
+            const std::size_t active_offset =
+                static_cast<std::size_t>(q - 1) * L * N;
+            MPC::derive_wots_start_share_batch(
+                wots_start_share_seed.data(),
+                pk_seed.data(),
+                q,
+                true,
+                current.data() + active_offset);
+            for (uint32_t chain = 0; chain < L; ++chain)
+            {
+                std::memcpy(
+                    cache.data() + MPC::stateful_chain_cache_offset(q, chain, 0),
+                    current.data() + active_offset + static_cast<std::size_t>(chain) * N,
+                    N);
+            }
         }
 
         EmpShaMetrics total_metrics{};
+        const std::size_t jobs_per_step =
+            static_cast<std::size_t>(max_stateful_q) * L;
+        const std::size_t batch_jobs = configured_setup_hash_batch_jobs();
         for (uint32_t step = 1; step < W; ++step)
         {
-            std::vector<LocalSha256TwoBlockJob> jobs;
-            jobs.reserve(L);
-            std::vector<std::array<unsigned char, N>> masks(L);
-            for (uint32_t chain = 0; chain < L; ++chain)
+            for (std::size_t batch_start = 0;
+                 batch_start < jobs_per_step;
+                 batch_start += batch_jobs)
             {
-                const auto layout =
-                    MPC::build_stateful_chain_step_layout(
-                        pk_seed.data(),
-                        1,
-                        chain,
-                        step - 1);
-                jobs.push_back(
-                    make_full_chain_job(
-                        layout,
-                        current.data() + static_cast<std::size_t>(chain) * N));
-            }
-
-            std::vector<std::vector<unsigned char>> remote_outputs;
-            {
-                const EmpCircuitSpec spec{
-                    jobs.size(),
-                    96,
-                    N,
-                    EmpOutputMode::AliceMasked};
-                const auto circuit_path = ensure_emp_sha_circuit(spec);
-                if (oneshot_debug_enabled())
+                const std::size_t batch_count =
+                    std::min(batch_jobs, jobs_per_step - batch_start);
+                std::vector<LocalSha256TwoBlockJob> jobs;
+                jobs.reserve(batch_count);
+                std::vector<std::array<unsigned char, N>> masks(batch_count);
+                for (std::size_t batch_index = 0;
+                     batch_index < batch_count;
+                     ++batch_index)
                 {
-                    std::cerr
-                        << "emp_masked_load_path=" << circuit_path.string()
-                        << " party_index=" << party_index
-                        << " step=" << step
-                        << " job_count=" << jobs.size()
-                        << "\n";
-                }
-                emp::BristolFormat circuit(circuit_path.c_str());
-                if (oneshot_debug_enabled())
-                {
-                    std::cerr
-                        << "emp_masked_loaded_gates=" << circuit.num_gate
-                        << " wires=" << circuit.num_wire
-                        << " n1=" << circuit.n1
-                        << " n2=" << circuit.n2
-                        << " n3=" << circuit.n3
-                        << "\n";
-                }
-                const auto total_start = std::chrono::steady_clock::now();
-
-                EmpTlsForkContext emp_context(
-                    party_index,
-                    session_socket.fork(),
-                    peer_addr,
-                    parse_port_from_endpoint(peer_addr));
-                ScopedEmpTlsForkContext context_scope(emp_context);
-                ScopedCapturedStdout captured_stdout;
-                EmpTlsForkIO io(
-                    party_index == 0 ? nullptr : peer_addr.c_str(),
-                    parse_port_from_endpoint(peer_addr),
-                    true);
-                io.set_nodelay();
-
-                emp::C2PC<EmpTlsForkIO> twopc(
-                    &io,
-                    party_index == 0 ? emp::ALICE : emp::BOB,
-                    &circuit);
-                io.flush();
-                if (oneshot_debug_enabled())
-                {
-                    std::cerr
-                        << "emp_masked_c2pc_ready party_index=" << party_index
-                        << " step=" << step
-                        << "\n";
+                    const std::size_t global_index = batch_start + batch_index;
+                    const uint32_t q =
+                        static_cast<uint32_t>(global_index / L) + 1;
+                    const uint32_t chain =
+                        static_cast<uint32_t>(global_index % L);
+                    const auto layout =
+                        MPC::build_stateful_chain_step_layout(
+                            pk_seed.data(),
+                            q,
+                            chain,
+                            step - 1);
+                    jobs.push_back(
+                        make_full_chain_job(
+                            layout,
+                            current.data() + global_index * N));
                 }
 
-                const auto fi_start = std::chrono::steady_clock::now();
-                twopc.function_independent();
-                io.flush();
-                const auto fi_end = std::chrono::steady_clock::now();
-                if (oneshot_debug_enabled())
+                std::vector<std::vector<unsigned char>> remote_outputs;
                 {
-                    std::cerr
-                        << "emp_masked_fi_done party_index=" << party_index
-                        << " step=" << step
-                        << "\n";
-                }
-
-                const auto fd_start = std::chrono::steady_clock::now();
-                twopc.function_dependent();
-                io.flush();
-                const auto fd_end = std::chrono::steady_clock::now();
-                if (oneshot_debug_enabled())
-                {
-                    std::cerr
-                        << "emp_masked_fd_done party_index=" << party_index
-                        << " step=" << step
-                        << "\n";
-                }
-
-                std::unique_ptr<bool[]> input(
-                    new bool[static_cast<std::size_t>(circuit.n1 + circuit.n2)]{});
-                if (party_index == 0)
-                {
-                    const std::size_t bits_per_job = N * 8 + N * 8;
-                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    const EmpCircuitSpec spec{
+                        jobs.size(),
+                        96,
+                        N,
+                        EmpOutputMode::AliceMasked};
+                    const auto circuit_path = ensure_emp_sha_circuit(spec);
+                    if (oneshot_debug_enabled())
                     {
-                        fill_bits_from_bytes(
-                            input.get() + circuit.n1 + job * bits_per_job,
-                            jobs[job].block1.data() + 32,
-                            N);
-                        SHRINCS::generate_random_bytes(masks[job].data(), N);
-                        fill_bits_from_bytes(
-                            input.get() + circuit.n1 + job * bits_per_job + N * 8,
-                            masks[job].data(),
-                            N);
+                        std::cerr
+                            << "emp_masked_load_path=" << circuit_path.string()
+                            << " party_index=" << party_index
+                            << " step=" << step
+                            << " batch_start=" << batch_start
+                            << " job_count=" << jobs.size()
+                            << "\n";
                     }
-                }
-                else
-                {
-                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    emp::BristolFormat circuit(circuit_path.c_str());
+                    if (oneshot_debug_enabled())
                     {
-                        const auto bits = flatten_two_block_job_bits(jobs[job]);
-                        for (std::size_t i = 0; i < bits.size(); ++i)
+                        std::cerr
+                            << "emp_masked_loaded_gates=" << circuit.num_gate
+                            << " wires=" << circuit.num_wire
+                            << " n1=" << circuit.n1
+                            << " n2=" << circuit.n2
+                            << " n3=" << circuit.n3
+                            << "\n";
+                    }
+                    const auto total_start = std::chrono::steady_clock::now();
+
+                    EmpTlsForkContext emp_context(
+                        party_index,
+                        session_socket.fork(),
+                        peer_addr,
+                        parse_port_from_endpoint(peer_addr));
+                    ScopedEmpTlsForkContext context_scope(emp_context);
+                    ScopedCapturedStdout captured_stdout;
+                    EmpTlsForkIO io(
+                        party_index == 0 ? nullptr : peer_addr.c_str(),
+                        parse_port_from_endpoint(peer_addr),
+                        true);
+                    io.set_nodelay();
+
+                    emp::C2PC<EmpTlsForkIO> twopc(
+                        &io,
+                        party_index == 0 ? emp::ALICE : emp::BOB,
+                        &circuit);
+                    io.flush();
+                    if (oneshot_debug_enabled())
+                    {
+                        std::cerr
+                            << "emp_masked_c2pc_ready party_index=" << party_index
+                            << " step=" << step
+                            << " batch_start=" << batch_start
+                            << "\n";
+                    }
+
+                    const auto fi_start = std::chrono::steady_clock::now();
+                    twopc.function_independent();
+                    io.flush();
+                    const auto fi_end = std::chrono::steady_clock::now();
+                    if (oneshot_debug_enabled())
+                    {
+                        std::cerr
+                            << "emp_masked_fi_done party_index=" << party_index
+                            << " step=" << step
+                            << " batch_start=" << batch_start
+                            << "\n";
+                    }
+
+                    const auto fd_start = std::chrono::steady_clock::now();
+                    twopc.function_dependent();
+                    io.flush();
+                    const auto fd_end = std::chrono::steady_clock::now();
+                    if (oneshot_debug_enabled())
+                    {
+                        std::cerr
+                            << "emp_masked_fd_done party_index=" << party_index
+                            << " step=" << step
+                            << " batch_start=" << batch_start
+                            << "\n";
+                    }
+
+                    std::unique_ptr<bool[]> input(
+                        new bool[static_cast<std::size_t>(circuit.n1 + circuit.n2)]{});
+                    if (party_index == 0)
+                    {
+                        const std::size_t bits_per_job = N * 8 + N * 8;
+                        for (std::size_t job = 0; job < jobs.size(); ++job)
                         {
-                            input[job * 128 * 8 + i] = bits[i] != 0;
+                            fill_bits_from_bytes(
+                                input.get() + circuit.n1 + job * bits_per_job,
+                                jobs[job].block1.data() + 32,
+                                N);
+                            SHRINCS::generate_random_bytes(masks[job].data(), N);
+                            fill_bits_from_bytes(
+                                input.get() + circuit.n1 + job * bits_per_job + N * 8,
+                                masks[job].data(),
+                                N);
+                        }
+                    }
+                    else
+                    {
+                        for (std::size_t job = 0; job < jobs.size(); ++job)
+                        {
+                            const auto bits = flatten_two_block_job_bits(jobs[job]);
+                            for (std::size_t i = 0; i < bits.size(); ++i)
+                            {
+                                input[job * 128 * 8 + i] = bits[i] != 0;
+                            }
+                        }
+                    }
+
+                    std::unique_ptr<bool[]> output(
+                        new bool[static_cast<std::size_t>(circuit.n3)]{});
+                    const auto online_start = std::chrono::steady_clock::now();
+                    twopc.online(input.get(), output.get(), false);
+                    io.flush();
+                    const auto online_end = std::chrono::steady_clock::now();
+                    if (oneshot_debug_enabled())
+                    {
+                        std::cerr
+                            << "emp_masked_online_done party_index=" << party_index
+                            << " step=" << step
+                            << " batch_start=" << batch_start
+                            << "\n";
+                    }
+
+                    if (!captured_stdout.str().empty())
+                    {
+                        std::cerr << captured_stdout.str();
+                    }
+
+                    EmpShaMetrics batch_metrics{};
+                    batch_metrics.job_count = jobs.size();
+                    batch_metrics.sent_bytes = emp_context.bytes_sent();
+                    batch_metrics.received_bytes = emp_context.bytes_received();
+                    batch_metrics.function_independent_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            fi_end - fi_start).count();
+                    batch_metrics.function_dependent_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            fd_end - fd_start).count();
+                    batch_metrics.online_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            online_end - online_start).count();
+                    batch_metrics.total_ms =
+                        std::chrono::duration_cast<std::chrono::milliseconds>(
+                            online_end - total_start).count();
+                    batch_metrics.circuit_gates = circuit.num_gate;
+                    batch_metrics.circuit_wires = circuit.num_wire;
+                    total_metrics.job_count += batch_metrics.job_count;
+                    total_metrics.sent_bytes += batch_metrics.sent_bytes;
+                    total_metrics.received_bytes += batch_metrics.received_bytes;
+                    total_metrics.function_independent_ms +=
+                        batch_metrics.function_independent_ms;
+                    total_metrics.function_dependent_ms +=
+                        batch_metrics.function_dependent_ms;
+                    total_metrics.online_ms += batch_metrics.online_ms;
+                    total_metrics.total_ms += batch_metrics.total_ms;
+                    total_metrics.circuit_gates = batch_metrics.circuit_gates;
+                    total_metrics.circuit_wires = batch_metrics.circuit_wires;
+
+                    remote_outputs.resize(jobs.size());
+                    if (party_index == 1)
+                    {
+                        const std::size_t job_bits = N * 8;
+                        for (std::size_t job = 0; job < jobs.size(); ++job)
+                        {
+                            remote_outputs[job] = output_bits_to_bytes(
+                                output.get() + job * job_bits,
+                                N);
                         }
                     }
                 }
 
-                std::unique_ptr<bool[]> output(
-                    new bool[static_cast<std::size_t>(circuit.n3)]{});
-                const auto online_start = std::chrono::steady_clock::now();
-                twopc.online(input.get(), output.get(), false);
-                io.flush();
-                const auto online_end = std::chrono::steady_clock::now();
-                if (oneshot_debug_enabled())
+                for (std::size_t batch_index = 0;
+                     batch_index < batch_count;
+                     ++batch_index)
                 {
-                    std::cerr
-                        << "emp_masked_online_done party_index=" << party_index
-                        << " step=" << step
-                        << "\n";
-                }
-
-                if (!captured_stdout.str().empty())
-                {
-                    std::cerr << captured_stdout.str();
-                }
-
-                EmpShaMetrics batch_metrics{};
-                batch_metrics.job_count = jobs.size();
-                batch_metrics.sent_bytes = emp_context.bytes_sent();
-                batch_metrics.received_bytes = emp_context.bytes_received();
-                batch_metrics.function_independent_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        fi_end - fi_start).count();
-                batch_metrics.function_dependent_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        fd_end - fd_start).count();
-                batch_metrics.online_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        online_end - online_start).count();
-                batch_metrics.total_ms =
-                    std::chrono::duration_cast<std::chrono::milliseconds>(
-                        online_end - total_start).count();
-                batch_metrics.circuit_gates = circuit.num_gate;
-                batch_metrics.circuit_wires = circuit.num_wire;
-                total_metrics.job_count += batch_metrics.job_count;
-                total_metrics.sent_bytes += batch_metrics.sent_bytes;
-                total_metrics.received_bytes += batch_metrics.received_bytes;
-                total_metrics.function_independent_ms +=
-                    batch_metrics.function_independent_ms;
-                total_metrics.function_dependent_ms +=
-                    batch_metrics.function_dependent_ms;
-                total_metrics.online_ms += batch_metrics.online_ms;
-                total_metrics.total_ms += batch_metrics.total_ms;
-                total_metrics.circuit_gates = batch_metrics.circuit_gates;
-                total_metrics.circuit_wires = batch_metrics.circuit_wires;
-
-                remote_outputs.resize(jobs.size());
-                if (party_index == 1)
-                {
-                    const std::size_t job_bits = N * 8;
-                    for (std::size_t job = 0; job < jobs.size(); ++job)
+                    const std::size_t global_index = batch_start + batch_index;
+                    const uint32_t q =
+                        static_cast<uint32_t>(global_index / L) + 1;
+                    const uint32_t chain =
+                        static_cast<uint32_t>(global_index % L);
+                    const std::size_t current_offset = global_index * N;
+                    if (party_index == 0)
                     {
-                        remote_outputs[job] = output_bits_to_bytes(
-                            output.get() + job * job_bits,
+                        std::memcpy(
+                            current.data() + current_offset,
+                            masks[batch_index].data(),
                             N);
                     }
-                }
-            }
+                    else
+                    {
+                        std::memcpy(
+                            current.data() + current_offset,
+                            remote_outputs[batch_index].data(),
+                            N);
+                    }
 
-            for (uint32_t chain = 0; chain < L; ++chain)
-            {
-                const std::size_t current_offset =
-                    static_cast<std::size_t>(chain) * N;
-                if (party_index == 0)
-                {
                     std::memcpy(
+                        cache.data() +
+                            MPC::stateful_chain_cache_offset(q, chain, step),
                         current.data() + current_offset,
-                        masks[chain].data(),
                         N);
                 }
-                else
-                {
-                    std::memcpy(
-                        current.data() + current_offset,
-                        remote_outputs[chain].data(),
-                        N);
-                }
-
-                std::memcpy(
-                    cache.data() +
-                        MPC::stateful_chain_cache_offset(1, chain, step),
-                    current.data() + current_offset,
-                    N);
             }
         }
 
@@ -2987,6 +3024,13 @@ namespace
         return job;
     }
 
+    std::size_t stateful_only_sl_secret_offset_bytes()
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
+        constexpr std::size_t kLabelLen = sizeof(kLabel) - 1;
+        return kLabelLen + N;
+    }
+
     std::size_t configured_setup_hash_batch_jobs()
     {
         constexpr std::size_t kDefault = 128;
@@ -3050,10 +3094,13 @@ namespace
                 q,
                 true,
                 current.data() + active_offset);
-            std::memcpy(
-                cache.data() + MPC::stateful_chain_cache_offset(q, 0, 0),
-                current.data() + active_offset,
-                static_cast<std::size_t>(L) * N);
+            for (uint32_t chain = 0; chain < L; ++chain)
+            {
+                std::memcpy(
+                    cache.data() + MPC::stateful_chain_cache_offset(q, chain, 0),
+                    current.data() + active_offset + static_cast<std::size_t>(chain) * N,
+                    N);
+            }
         }
 
         DistributedSha256Metrics total_metrics{};
@@ -3159,6 +3206,35 @@ namespace
         return endpoints;
     }
 
+    void repair_local_stateful_cache_start_shares(
+        std::vector<unsigned char>& cache,
+        const std::array<unsigned char, N>& wots_start_share_seed,
+        const std::array<unsigned char, N>& pk_seed,
+        uint32_t max_stateful_q)
+    {
+        std::vector<unsigned char> starts(
+            static_cast<std::size_t>(max_stateful_q) * L * N,
+            0);
+        for (uint32_t q = 1; q <= max_stateful_q; ++q)
+        {
+            const std::size_t start_offset =
+                static_cast<std::size_t>(q - 1) * L * N;
+            MPC::derive_wots_start_share_batch(
+                wots_start_share_seed.data(),
+                pk_seed.data(),
+                q,
+                true,
+                starts.data() + start_offset);
+            for (uint32_t chain = 0; chain < L; ++chain)
+            {
+                std::memcpy(
+                    cache.data() + MPC::stateful_chain_cache_offset(q, chain, 0),
+                    starts.data() + start_offset + static_cast<std::size_t>(chain) * N,
+                    N);
+            }
+        }
+    }
+
     std::vector<unsigned char> compute_local_stateful_commitment_half(
         const std::vector<unsigned char>& local_cache_share,
         uint32_t max_stateful_q)
@@ -3220,6 +3296,14 @@ namespace
         std::string peer_cert_path;
         std::vector<unsigned char> message;
         uint32_t q = 0;
+    };
+
+    struct RebuildPublicLocalArgs
+    {
+        std::string party0_public_dir;
+        std::string party0_private_dir;
+        std::string party1_public_dir;
+        std::string party1_private_dir;
     };
 
     std::string vector_bytes_to_hex(const std::vector<unsigned char>& data)
@@ -3380,6 +3464,186 @@ namespace
             throw std::runtime_error("stateful sign expects a 32-byte message");
         }
         return args;
+    }
+
+    RebuildPublicLocalArgs parse_rebuild_public_local_args(int argc, char** argv)
+    {
+        RebuildPublicLocalArgs args;
+        for (int i = 2; i < argc; ++i)
+        {
+            const std::string key = argv[i];
+            if (i + 1 >= argc)
+            {
+                throw std::runtime_error("Missing value for " + key);
+            }
+            const std::string value = argv[++i];
+            if (key == "--party0-public-dir")
+            {
+                args.party0_public_dir = value;
+            }
+            else if (key == "--party0-private-dir")
+            {
+                args.party0_private_dir = value;
+            }
+            else if (key == "--party1-public-dir")
+            {
+                args.party1_public_dir = value;
+            }
+            else if (key == "--party1-private-dir")
+            {
+                args.party1_private_dir = value;
+            }
+            else
+            {
+                throw std::runtime_error("Unknown option: " + key);
+            }
+        }
+
+        if (args.party0_public_dir.empty() || args.party0_private_dir.empty() ||
+            args.party1_public_dir.empty() || args.party1_private_dir.empty())
+        {
+            throw std::runtime_error(
+                "Missing required rebuild-public-local arguments");
+        }
+        return args;
+    }
+
+    int run_rebuild_public_local(const RebuildPublicLocalArgs& args)
+    {
+        DirectoryLock party0_public_lock(args.party0_public_dir);
+        DirectoryLock party0_private_lock(args.party0_private_dir);
+        DirectoryLock party1_public_lock(args.party1_public_dir);
+        DirectoryLock party1_private_lock(args.party1_private_dir);
+
+        const auto party0_shared = MPC::load_shared_public_setup(
+            args.party0_public_dir);
+        const auto party1_shared = MPC::load_shared_public_setup(
+            args.party1_public_dir);
+        auto party0_local = MPC::load_local_signer_private_state(
+            args.party0_private_dir);
+        auto party1_local = MPC::load_local_signer_private_state(
+            args.party1_private_dir);
+
+        if (party0_shared.mode != MPC::LocalSimulatorMode::STATEFUL_ONLY ||
+            party1_shared.mode != MPC::LocalSimulatorMode::STATEFUL_ONLY)
+        {
+            throw std::runtime_error(
+                "rebuild-public-local currently supports only stateful_only");
+        }
+        if (party0_shared.max_stateful_q != party1_shared.max_stateful_q)
+        {
+            throw std::runtime_error("party max_stateful_q mismatch");
+        }
+        if (party0_local.party_index != 0 || party1_local.party_index != 1)
+        {
+            throw std::runtime_error(
+                "rebuild-public-local expects party indices 0 and 1");
+        }
+
+        std::array<unsigned char, N> combined_pk_seed{};
+        for (std::size_t i = 0; i < combined_pk_seed.size(); ++i)
+        {
+            combined_pk_seed[i] =
+                party0_local.secret_shares.pk_seed_share[i] ^
+                party1_local.secret_shares.pk_seed_share[i];
+        }
+
+        repair_local_stateful_cache_start_shares(
+            party0_local.stateful_chain_cache_share,
+            party0_local.secret_shares.wots_start_share_seed,
+            combined_pk_seed,
+            party0_shared.max_stateful_q);
+        repair_local_stateful_cache_start_shares(
+            party1_local.stateful_chain_cache_share,
+            party1_local.secret_shares.wots_start_share_seed,
+            combined_pk_seed,
+            party1_shared.max_stateful_q);
+
+        MPC::StatefulSetupPublicMaterial public_material;
+        const auto party0_endpoints = compute_local_stateful_endpoint_share(
+            party0_local.stateful_chain_cache_share,
+            party0_shared.max_stateful_q);
+        const auto party1_endpoints = compute_local_stateful_endpoint_share(
+            party1_local.stateful_chain_cache_share,
+            party1_shared.max_stateful_q);
+        for (std::size_t i = 0; i < public_material.stateful_endpoints.size(); ++i)
+        {
+            public_material.stateful_endpoints[i] =
+                party0_endpoints[i] ^ party1_endpoints[i];
+        }
+
+        const auto party0_commitments = compute_local_stateful_commitment_half(
+            party0_local.stateful_chain_cache_share,
+            party0_shared.max_stateful_q);
+        const auto party1_commitments = compute_local_stateful_commitment_half(
+            party1_local.stateful_chain_cache_share,
+            party1_shared.max_stateful_q);
+        std::copy(
+            party0_commitments.begin(),
+            party0_commitments.end(),
+            public_material.stateful_chain_commitments.begin());
+        std::copy(
+            party1_commitments.begin(),
+            party1_commitments.end(),
+            public_material.stateful_chain_commitments.begin() +
+                party0_commitments.size());
+
+        const auto sl = MPC::derive_stateful_only_sl_from_share_seeds(
+            party0_local.secret_shares.wots_start_share_seed.data(),
+            party1_local.secret_shares.wots_start_share_seed.data(),
+            combined_pk_seed.data());
+        const auto artifacts = MPC::assemble_stateful_setup_artifacts(
+            public_material,
+            sl.data(),
+            combined_pk_seed.data(),
+            party0_shared.max_stateful_q);
+
+        MPC::SharedPublicSetup shared;
+        shared.mode = MPC::LocalSimulatorMode::STATEFUL_ONLY;
+        shared.max_stateful_q = party0_shared.max_stateful_q;
+        shared.public_artifacts = artifacts;
+        shared.key_id = MPC::public_key_id_hex(
+            artifacts.pk.seed.data(),
+            artifacts.pk.root.data());
+
+        party0_local.key_id = shared.key_id;
+        party1_local.key_id = shared.key_id;
+
+        const auto clear_dir_preserve_lock = [](const std::string& directory) {
+            for (const auto& entry : std::filesystem::directory_iterator(directory))
+            {
+                if (entry.path().filename() == ".lock")
+                {
+                    continue;
+                }
+                std::filesystem::remove_all(entry.path());
+            }
+        };
+        clear_dir_preserve_lock(args.party0_public_dir);
+        clear_dir_preserve_lock(args.party1_public_dir);
+        clear_dir_preserve_lock(args.party0_private_dir);
+        clear_dir_preserve_lock(args.party1_private_dir);
+        MPC::save_shared_public_setup(args.party0_public_dir, shared);
+        MPC::save_shared_public_setup(args.party1_public_dir, shared);
+        MPC::save_local_signer_private_state(
+            args.party0_private_dir,
+            party0_local);
+        MPC::save_local_signer_private_state(
+            args.party1_private_dir,
+            party1_local);
+
+        const std::string public_key_hex =
+            MPC::bytes_to_hex(
+                artifacts.pk.seed.data(),
+                artifacts.pk.seed.size()) +
+            MPC::bytes_to_hex(
+                artifacts.pk.root.data(),
+                artifacts.pk.root.size());
+        std::cout << "mode=stateful_only\n";
+        std::cout << "max_stateful_q=" << shared.max_stateful_q << "\n";
+        std::cout << "key_id=" << shared.key_id << "\n";
+        std::cout << "public_key=" << public_key_hex << "\n";
+        return 0;
     }
 
     int run_sign(const SignArgs& args)
@@ -3871,35 +4135,22 @@ namespace
         else
         {
 #ifdef SHRINCS_HAVE_EMP_AG2PC
-            // Keep the one-shot stateful-only SL hash on the known-correct GMW
-            // path until the EMP public-output path handles the unaligned
-            // secret-at-byte-43 layout correctly.
-            SessionTripleCache triple_cache(args.party_index, session.socket);
-            const auto sl_outputs = distributed_sha256_two_block_batch(
-                triple_cache,
-                {make_local_stateful_only_sl_job(
-                    args.party_index,
+            const auto sl_outputs = emp_public_sha256_two_block_batch(
+                args.party_index,
+                session.socket,
+                args.peer_addr,
+                {make_full_stateful_only_sl_job(
                     local_secret_shares.wots_start_share_seed,
                     combined_pk_seed)},
-                &sl_metrics);
-            if (sl_outputs.size() != 1)
+                stateful_only_sl_secret_offset_bytes(),
+                N,
+                &sl_emp_metrics);
+            if (sl_outputs.size() != 1 || sl_outputs[0].size() != N)
             {
-                throw std::runtime_error("unexpected distributed sl output size");
+                throw std::runtime_error("unexpected EMP sl output size");
             }
-            std::vector<unsigned char> local_sl_share(N);
-            std::memcpy(local_sl_share.data(), sl_outputs[0].data(), N);
-            const auto remote_sl_share = exchange_bytes(
-                session.socket,
-                args.party_index,
-                local_sl_share);
-            if (remote_sl_share.size() != N)
-            {
-                throw std::runtime_error("peer returned malformed sl share");
-            }
-            for (std::size_t i = 0; i < sl.size(); ++i)
-            {
-                sl[i] = local_sl_share[i] ^ remote_sl_share[i];
-            }
+            std::copy(sl_outputs[0].begin(), sl_outputs[0].end(), sl.begin());
+            public_sl_used_emp = true;
 #else
             throw std::runtime_error("EMP-ag2pc backend is not available in this build");
 #endif
@@ -4107,6 +4358,12 @@ namespace
             << " --peer-cert <path>"
             << " --message-hex <hex>"
             << " --q <n>\n";
+        std::cerr
+            << "  mpc_stateful_oneshot rebuild-public-local"
+            << " --party0-public-dir <dir>"
+            << " --party0-private-dir <dir>"
+            << " --party1-public-dir <dir>"
+            << " --party1-private-dir <dir>\n";
     }
 }
 
@@ -4128,6 +4385,11 @@ int main(int argc, char** argv)
         if (command == "sign")
         {
             return run_sign(parse_sign_args(argc, argv));
+        }
+        if (command == "rebuild-public-local")
+        {
+            return run_rebuild_public_local(
+                parse_rebuild_public_local_args(argc, argv));
         }
 
         usage();
