@@ -1728,6 +1728,10 @@ What landed:
 - keep pinned-cert mutual TLS for transport;
 - add a short bounded dial-retry loop so both one-shot sides can be launched
   in parallel without a manual sleep between them;
+- bind each live run to the exact embedded kernel and backend identity during
+  the initial hello exchange, so mismatched binaries fail closed early;
+- print the spike's actual security properties explicitly instead of implying
+  the low-round reference is target-ready;
 - keep the tool isolated from the main signer path, because this is still a
   spike and not the adopted backend.
 
@@ -1744,25 +1748,35 @@ Recorded real-link result:
   reference hash exactly;
 - measured clean parallel rerun:
   - signer 0:
-    - `compile_ms=517`
-    - `connect_ms=311`
-    - `protocol_ms=425`
-    - `total_ms=1260`
-    - `sent_bytes=5569257`
+    - `compile_ms=472`
+    - `connect_ms=310`
+    - `protocol_ms=399`
+    - `total_ms=1189`
+    - `sent_bytes=5569256`
     - `received_bytes=15512`
     - `flushes=89`
     - `gates=464581`
     - `wires=465221`
+    - `backend=LowRoundGarbledRef_ClassicalCO_COTMalicious`
+    - `pq_friendly_ot=false`
+    - `malicious_ot=true`
+    - `authenticated_garbled_gc=false`
+    - `security_target_pq_malicious_abort=false`
   - signer 1:
-    - `compile_ms=726`
-    - `connect_ms=81`
-    - `protocol_ms=450`
-    - `total_ms=1266`
+    - `compile_ms=715`
+    - `connect_ms=73`
+    - `protocol_ms=425`
+    - `total_ms=1231`
     - `sent_bytes=15512`
-    - `received_bytes=5569257`
+    - `received_bytes=5569256`
     - `flushes=8`
     - `gates=464581`
     - `wires=465221`
+    - `backend=LowRoundGarbledRef_ClassicalCO_COTMalicious`
+    - `pq_friendly_ot=false`
+    - `malicious_ot=true`
+    - `authenticated_garbled_gc=false`
+    - `security_target_pq_malicious_abort=false`
 
 Why this matters:
 
@@ -1779,6 +1793,14 @@ Why this is not yet the adopted backend:
 - its concrete OT path is not yet aligned with the repo's PQ target;
 - the malicious-security story is not yet strong enough to treat it as the
   production direction without more backend work.
+
+What "add PQ and malicious" really means here:
+
+- replace the current classical CO base OT path with a PQ-friendly OT /
+  correlation layer while preserving the same low-round online shape;
+- then replace the current reference garbling engine with a backend that
+  provides authenticated garbling or another real malicious-with-abort
+  equivalent, because malicious OT alone is not enough.
 
 Decision:
 

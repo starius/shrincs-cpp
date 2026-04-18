@@ -30,6 +30,7 @@ import (
 
 const (
 	helloVersion = 1
+	backendID    = "low-round-ref-gc/co-cot-malicious/classical-base-ot"
 )
 
 type args struct {
@@ -51,6 +52,8 @@ type hello struct {
 	partyIndex  byte
 	keyID       [32]byte
 	payloadHash [32]byte
+	kernelHash  [32]byte
+	backendHash [32]byte
 }
 
 type metrics struct {
@@ -65,11 +68,27 @@ type metrics struct {
 	wires      int
 }
 
+type backendSecurity struct {
+	name                   string
+	pqFriendlyOT           bool
+	maliciousOT            bool
+	authenticatedGarbledGC bool
+}
+
 //go:embed prf_msg.mpcl
 var prfMsgSource string
 
 //go:embed mpclpkg/crypto/sha256/*
 var spikeAssets embed.FS
+
+func referenceBackendSecurity() backendSecurity {
+	return backendSecurity{
+		name:                   "LowRoundGarbledRef_ClassicalCO_COTMalicious",
+		pqFriendlyOT:           false,
+		maliciousOT:            true,
+		authenticatedGarbledGC: false,
+	}
+}
 
 func main() {
 	if err := run(); err != nil {
@@ -112,6 +131,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
+	kernelHash, err := computeKernelHash()
+	if err != nil {
+		return err
+	}
+	backendHash := sha256.Sum256([]byte(backendID))
+	security := referenceBackendSecurity()
 
 	keyIDArr := toArray32(keyID)
 	payloadHash := sha256.Sum256(append(append([]byte{}, pkSeed...), message...))
@@ -120,6 +145,8 @@ func run() error {
 		partyIndex:  byte(cfg.partyIndex),
 		keyID:       keyIDArr,
 		payloadHash: payloadHash,
+		kernelHash:  kernelHash,
+		backendHash: backendHash,
 	}
 
 	connectStart := time.Now()
@@ -199,7 +226,16 @@ func run() error {
 	}
 
 	fmt.Println(hex.EncodeToString(rBytes))
-	fmt.Fprintf(os.Stderr, "backend=LowRoundGarbledRef_COTMalicious\n")
+	fmt.Fprintf(os.Stderr, "backend=%s\n", security.name)
+	fmt.Fprintf(os.Stderr, "backend_id=%s\n", backendID)
+	fmt.Fprintf(os.Stderr, "pq_friendly_ot=%t\n", security.pqFriendlyOT)
+	fmt.Fprintf(os.Stderr, "malicious_ot=%t\n", security.maliciousOT)
+	fmt.Fprintf(os.Stderr, "authenticated_garbled_gc=%t\n",
+		security.authenticatedGarbledGC)
+	fmt.Fprintf(os.Stderr, "security_target_pq_malicious_abort=%t\n",
+		security.pqFriendlyOT &&
+			security.maliciousOT &&
+			security.authenticatedGarbledGC)
 	fmt.Fprintf(os.Stderr, "compile_ms=%d\n", m.compileMS)
 	fmt.Fprintf(os.Stderr, "connect_ms=%d\n", m.connectMS)
 	fmt.Fprintf(os.Stderr, "protocol_ms=%d\n", m.protoMS)
@@ -297,6 +333,37 @@ func materializeMPCLPkg() (string, func(), error) {
 	}
 
 	return root, cleanup, nil
+}
+
+func computeKernelHash() ([32]byte, error) {
+	var zero [32]byte
+
+	sumSource, err := spikeAssets.ReadFile("mpclpkg/crypto/sha256/sum.mpcl")
+	if err != nil {
+		return zero, err
+	}
+	circSource, err := spikeAssets.ReadFile("mpclpkg/crypto/sha256/sha256.circ")
+	if err != nil {
+		return zero, err
+	}
+
+	h := sha256.New()
+	for _, chunk := range [][]byte{
+		[]byte("prf_msg.mpcl"),
+		[]byte(prfMsgSource),
+		[]byte("sum.mpcl"),
+		sumSource,
+		[]byte("sha256.circ"),
+		circSource,
+	} {
+		if _, err := h.Write(chunk); err != nil {
+			return zero, err
+		}
+	}
+
+	var out [32]byte
+	copy(out[:], h.Sum(nil))
+	return out, nil
 }
 
 func compileCircuit(pkgDir string) (*circuit.Circuit, time.Duration, error) {
@@ -411,21 +478,29 @@ func exchangeHello(conn net.Conn, local hello) error {
 	if remote.payloadHash != local.payloadHash {
 		return errors.New("peer payload hash mismatch")
 	}
+	if remote.kernelHash != local.kernelHash {
+		return errors.New("peer kernel hash mismatch")
+	}
+	if remote.backendHash != local.backendHash {
+		return errors.New("peer backend hash mismatch")
+	}
 	return nil
 }
 
 func writeHello(w io.Writer, h hello) error {
-	var buf [66]byte
+	var buf [130]byte
 	buf[0] = h.version
 	buf[1] = h.partyIndex
 	copy(buf[2:34], h.keyID[:])
 	copy(buf[34:66], h.payloadHash[:])
+	copy(buf[66:98], h.kernelHash[:])
+	copy(buf[98:130], h.backendHash[:])
 	_, err := w.Write(buf[:])
 	return err
 }
 
 func readHello(r io.Reader) (hello, error) {
-	var buf [66]byte
+	var buf [130]byte
 	var h hello
 	if _, err := io.ReadFull(r, buf[:]); err != nil {
 		return h, err
@@ -434,6 +509,8 @@ func readHello(r io.Reader) (hello, error) {
 	h.partyIndex = buf[1]
 	copy(h.keyID[:], buf[2:34])
 	copy(h.payloadHash[:], buf[34:66])
+	copy(h.kernelHash[:], buf[66:98])
+	copy(h.backendHash[:], buf[98:130])
 	return h, nil
 }
 
