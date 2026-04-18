@@ -20,11 +20,14 @@ What we have:
 - a working two-machine low-round `prf_msg` reference spike;
 - pinned-cert TLS transport;
 - exact current `prf_msg` semantics;
-- measured end-to-end runtime around `1.2 s` on the real link.
+- measured end-to-end runtime around `1.2 s` on the original classical run;
+- a completed PQ-friendly OT splice for the same spike using a pinned-TLS
+  libOTe `MR_KYBER + KOS` bridge;
+- measured end-to-end runtime around `1.7 .. 1.8 s` on the real x86-to-x86
+  link with the PQ-friendly OT path active.
 
 What is still missing:
 
-- the spike still uses a classical CO base OT path;
 - the garbling engine is still a reference engine without authenticated
   garbling, circuit commitment, or another equivalent malicious compiler;
 - so the current low-round spike is **not** yet a PQ malicious-with-abort
@@ -41,6 +44,13 @@ The work must be split into two real backend milestones:
 
 The first milestone is allowed to remain non-final on malicious garbling as
 long as it keeps the low-round latency win and isolates the OT seam cleanly.
+
+Status now:
+
+1. `PQ low-round reference`
+   - complete
+2. `PQ malicious low-round backend`
+   - still open
 
 ## Architecture Direction
 
@@ -126,6 +136,17 @@ small and directly answers whether a PQ OT swap is technically clean.
 - runtime remains in the same rough low-second regime;
 - the classical OT path is no longer active in the spike;
 - the tool can honestly claim PQ-friendly OT.
+
+Recorded outcome:
+
+- complete for the bounded spike;
+- the chosen-message libOTe bridge was validated in isolation before the full
+  `prf_msg` rerun;
+- the spike now reports:
+  - `pq_friendly_ot=true`
+  - `malicious_ot=true`
+  - `authenticated_garbled_gc=false`
+  - `security_target_pq_malicious_abort=false`
 
 ### Stop criteria
 

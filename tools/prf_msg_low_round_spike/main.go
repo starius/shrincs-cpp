@@ -1,11 +1,14 @@
 package main
 
 import (
+	"bytes"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
 	"embed"
+	"encoding/binary"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
@@ -15,6 +18,7 @@ import (
 	"math/big"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 	"time"
@@ -29,8 +33,10 @@ import (
 )
 
 const (
-	helloVersion = 1
-	backendID    = "low-round-ref-gc/co-cot-malicious/classical-base-ot"
+	helloVersion       = 1
+	classicalBackendID = "low-round-ref-gc/co-cot-malicious/classical-base-ot"
+	pqBridgeBackendID  = "low-round-ref-gc/libote-kos-malicious/mr_kyber-base-ot"
+	otHelperTimeout    = 30 * time.Second
 )
 
 type args struct {
@@ -45,6 +51,13 @@ type args struct {
 	messageHex   string
 	prfShareHex  string
 	verbose      bool
+	otBackend    string
+	otHelperPath string
+	otBindAddr   string
+	otPeerAddr   string
+	otCertPath   string
+	otKeyPath    string
+	otPeerCert   string
 }
 
 type hello struct {
@@ -57,15 +70,21 @@ type hello struct {
 }
 
 type metrics struct {
-	compileMS  int64
-	connectMS  int64
-	protoMS    int64
-	totalMS    int64
-	sentBytes  uint64
-	recvdBytes uint64
-	flushes    uint64
-	gates      int
-	wires      int
+	compileMS    int64
+	connectMS    int64
+	protoMS      int64
+	totalMS      int64
+	sentBytes    uint64
+	recvdBytes   uint64
+	flushes      uint64
+	otSentBytes  uint64
+	otRecvdBytes uint64
+	otConnectMS  int64
+	otBaseOTMS   int64
+	otTransferMS int64
+	otTotalMS    int64
+	gates        int
+	wires        int
 }
 
 type backendSecurity struct {
@@ -73,6 +92,24 @@ type backendSecurity struct {
 	pqFriendlyOT           bool
 	maliciousOT            bool
 	authenticatedGarbledGC bool
+}
+
+type otHelperMetrics struct {
+	backend    string
+	baseOT     string
+	extension  string
+	connectMS  int64
+	baseOTMS   int64
+	transferMS int64
+	totalMS    int64
+	sentBytes  uint64
+	recvdBytes uint64
+}
+
+type otBackendChoice struct {
+	id       string
+	security backendSecurity
+	ot       ot.OT
 }
 
 //go:embed prf_msg.mpcl
@@ -85,6 +122,15 @@ func referenceBackendSecurity() backendSecurity {
 	return backendSecurity{
 		name:                   "LowRoundGarbledRef_ClassicalCO_COTMalicious",
 		pqFriendlyOT:           false,
+		maliciousOT:            true,
+		authenticatedGarbledGC: false,
+	}
+}
+
+func pqBridgeBackendSecurity() backendSecurity {
+	return backendSecurity{
+		name:                   "LowRoundGarbledRef_LibOteKosMrKyber",
+		pqFriendlyOT:           true,
 		maliciousOT:            true,
 		authenticatedGarbledGC: false,
 	}
@@ -135,8 +181,12 @@ func run() error {
 	if err != nil {
 		return err
 	}
-	backendHash := sha256.Sum256([]byte(backendID))
-	security := referenceBackendSecurity()
+	backendChoice, err := buildOTBackend(cfg)
+	if err != nil {
+		return err
+	}
+	backendHash := sha256.Sum256([]byte(backendChoice.id))
+	security := backendChoice.security
 
 	keyIDArr := toArray32(keyID)
 	payloadHash := sha256.Sum256(append(append([]byte{}, pkSeed...), message...))
@@ -177,11 +227,10 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("parse garbler inputs: %w", err)
 		}
-		oti := ot.NewCOT(ot.NewCO(rand.Reader), rand.Reader, true, false)
 		result, err = circuit.Garbler(
 			&env.Config{},
 			conn,
-			oti,
+			backendChoice.ot,
 			circ,
 			inputs,
 			cfg.verbose)
@@ -195,10 +244,9 @@ func run() error {
 		if err != nil {
 			return fmt.Errorf("parse evaluator inputs: %w", err)
 		}
-		oti := ot.NewCOT(ot.NewCO(rand.Reader), rand.Reader, true, false)
 		result, err = circuit.Evaluator(
 			conn,
-			oti,
+			backendChoice.ot,
 			circ,
 			inputs,
 			cfg.verbose)
@@ -224,10 +272,19 @@ func run() error {
 		gates:      circ.NumGates,
 		wires:      int(circ.NumWires),
 	}
+	if recorder, ok := backendChoice.ot.(otMetricsRecorder); ok {
+		helperMetrics := recorder.OTMetrics()
+		m.otSentBytes = helperMetrics.sentBytes
+		m.otRecvdBytes = helperMetrics.recvdBytes
+		m.otConnectMS = helperMetrics.connectMS
+		m.otBaseOTMS = helperMetrics.baseOTMS
+		m.otTransferMS = helperMetrics.transferMS
+		m.otTotalMS = helperMetrics.totalMS
+	}
 
 	fmt.Println(hex.EncodeToString(rBytes))
 	fmt.Fprintf(os.Stderr, "backend=%s\n", security.name)
-	fmt.Fprintf(os.Stderr, "backend_id=%s\n", backendID)
+	fmt.Fprintf(os.Stderr, "backend_id=%s\n", backendChoice.id)
 	fmt.Fprintf(os.Stderr, "pq_friendly_ot=%t\n", security.pqFriendlyOT)
 	fmt.Fprintf(os.Stderr, "malicious_ot=%t\n", security.maliciousOT)
 	fmt.Fprintf(os.Stderr, "authenticated_garbled_gc=%t\n",
@@ -242,8 +299,17 @@ func run() error {
 	fmt.Fprintf(os.Stderr, "total_ms=%d\n", m.totalMS)
 	fmt.Fprintf(os.Stderr, "sent_bytes=%d\n", m.sentBytes)
 	fmt.Fprintf(os.Stderr, "received_bytes=%d\n", m.recvdBytes)
-	fmt.Fprintf(os.Stderr, "total_bytes=%d\n", m.sentBytes+m.recvdBytes)
+	fmt.Fprintf(os.Stderr, "total_bytes=%d\n",
+		m.sentBytes+m.recvdBytes+m.otSentBytes+m.otRecvdBytes)
 	fmt.Fprintf(os.Stderr, "flushes=%d\n", m.flushes)
+	if security.pqFriendlyOT {
+		fmt.Fprintf(os.Stderr, "ot_connect_ms=%d\n", m.otConnectMS)
+		fmt.Fprintf(os.Stderr, "ot_base_ot_ms=%d\n", m.otBaseOTMS)
+		fmt.Fprintf(os.Stderr, "ot_transfer_ms=%d\n", m.otTransferMS)
+		fmt.Fprintf(os.Stderr, "ot_total_ms=%d\n", m.otTotalMS)
+		fmt.Fprintf(os.Stderr, "ot_sent_bytes=%d\n", m.otSentBytes)
+		fmt.Fprintf(os.Stderr, "ot_received_bytes=%d\n", m.otRecvdBytes)
+	}
 	fmt.Fprintf(os.Stderr, "gates=%d\n", m.gates)
 	fmt.Fprintf(os.Stderr, "wires=%d\n", m.wires)
 
@@ -263,6 +329,20 @@ func parseArgs() (args, error) {
 	flag.StringVar(&cfg.messageHex, "message-hex", "", "32-byte message hex")
 	flag.StringVar(&cfg.prfShareHex, "prf-share-hex", "", "local prf share hex")
 	flag.BoolVar(&cfg.verbose, "verbose", false, "enable upstream verbose output")
+	flag.StringVar(&cfg.otBackend, "ot-backend", "classical",
+		"OT backend: classical or pq-bridge")
+	flag.StringVar(&cfg.otHelperPath, "ot-helper", "",
+		"path to the pq OT helper for --ot-backend=pq-bridge")
+	flag.StringVar(&cfg.otBindAddr, "ot-bind", "",
+		"listen address for the pq OT helper on party 1")
+	flag.StringVar(&cfg.otPeerAddr, "ot-peer", "",
+		"peer address for the pq OT helper on party 0")
+	flag.StringVar(&cfg.otCertPath, "ot-cert", "",
+		"local TLS certificate for the pq OT helper, defaults to --cert")
+	flag.StringVar(&cfg.otKeyPath, "ot-key", "",
+		"local TLS private key for the pq OT helper, defaults to --key")
+	flag.StringVar(&cfg.otPeerCert, "ot-peer-cert", "",
+		"pinned peer certificate for the pq OT helper, defaults to --peer-cert")
 	flag.Parse()
 
 	if cfg.partyIndex != 0 && cfg.partyIndex != 1 {
@@ -281,7 +361,228 @@ func parseArgs() (args, error) {
 		cfg.prfShareHex == "" {
 		return cfg, errors.New("all hex inputs are required")
 	}
+	cfg.otBackend = strings.ToLower(strings.TrimSpace(cfg.otBackend))
+	switch cfg.otBackend {
+	case "classical", "pq-bridge":
+	default:
+		return cfg, errors.New("--ot-backend must be classical or pq-bridge")
+	}
+	if cfg.otCertPath == "" {
+		cfg.otCertPath = cfg.certPath
+	}
+	if cfg.otKeyPath == "" {
+		cfg.otKeyPath = cfg.keyPath
+	}
+	if cfg.otPeerCert == "" {
+		cfg.otPeerCert = cfg.peerCertPath
+	}
+	if cfg.otBackend == "pq-bridge" {
+		if cfg.otHelperPath == "" {
+			return cfg, errors.New("--ot-helper is required for --ot-backend=pq-bridge")
+		}
+		if cfg.partyIndex == 0 && cfg.otPeerAddr == "" {
+			return cfg, errors.New("--ot-peer is required for party 0 with pq-bridge")
+		}
+		if cfg.partyIndex == 1 && cfg.otBindAddr == "" {
+			return cfg, errors.New("--ot-bind is required for party 1 with pq-bridge")
+		}
+	}
 	return cfg, nil
+}
+
+func buildOTBackend(cfg args) (otBackendChoice, error) {
+	switch cfg.otBackend {
+	case "classical":
+		return otBackendChoice{
+			id:       classicalBackendID,
+			security: referenceBackendSecurity(),
+			ot:       ot.NewCOT(ot.NewCO(rand.Reader), rand.Reader, true, false),
+		}, nil
+	case "pq-bridge":
+		return otBackendChoice{
+			id:       pqBridgeBackendID,
+			security: pqBridgeBackendSecurity(),
+			ot: &pqBridgeOT{
+				cfg: cfg,
+			},
+		}, nil
+	default:
+		return otBackendChoice{}, fmt.Errorf("unsupported ot backend %q", cfg.otBackend)
+	}
+}
+
+type pqBridgeOT struct {
+	cfg         args
+	lastMetrics otHelperMetrics
+}
+
+type otMetricsRecorder interface {
+	OTMetrics() otHelperMetrics
+}
+
+func (p *pqBridgeOT) InitSender(io ot.IO) error {
+	if p.cfg.partyIndex != 0 {
+		return errors.New("pq bridge sender initialized on wrong party")
+	}
+	return io.Flush()
+}
+
+func (p *pqBridgeOT) InitReceiver(io ot.IO) error {
+	if p.cfg.partyIndex != 1 {
+		return errors.New("pq bridge receiver initialized on wrong party")
+	}
+	return io.Flush()
+}
+
+func (p *pqBridgeOT) Send(wires []ot.Wire) error {
+	input := make([]byte, 4+len(wires)*32)
+	binary.BigEndian.PutUint32(input[:4], uint32(len(wires)))
+	offset := 4
+	var labelData ot.LabelData
+	for _, wire := range wires {
+		copy(input[offset:offset+16], wire.L0.Bytes(&labelData))
+		offset += 16
+		copy(input[offset:offset+16], wire.L1.Bytes(&labelData))
+		offset += 16
+	}
+
+	_, stdout, stderr, err := runOTHelper(p.helperArgs("sender"), input)
+	if err != nil {
+		return fmt.Errorf("pq sender helper failed: %w", err)
+	}
+	if len(stdout) != 0 {
+		return fmt.Errorf("pq sender helper produced unexpected stdout (%d bytes)", len(stdout))
+	}
+	metrics, err := parseOTHelperMetrics(stderr)
+	if err != nil {
+		return err
+	}
+	p.lastMetrics = metrics
+	return nil
+}
+
+func (p *pqBridgeOT) Receive(flags []bool, result []ot.Label) error {
+	if len(flags) != len(result) {
+		return errors.New("flags/result length mismatch")
+	}
+	input := make([]byte, 4+len(flags))
+	binary.BigEndian.PutUint32(input[:4], uint32(len(flags)))
+	for i, flag := range flags {
+		if flag {
+			input[4+i] = 1
+		}
+	}
+
+	metrics, stdout, stderr, err := runOTHelper(p.helperArgs("receiver"), input)
+	if err != nil {
+		return fmt.Errorf("pq receiver helper failed: %w", err)
+	}
+	if _, err := parseOTHelperMetrics(stderr); err != nil {
+		return err
+	}
+	if metrics.backend == "" {
+		return errors.New("pq receiver helper did not report backend metadata")
+	}
+	expected := len(result) * 16
+	if len(stdout) != expected {
+		return fmt.Errorf("pq receiver helper returned %d bytes, expected %d", len(stdout), expected)
+	}
+	for i := range result {
+		result[i].SetBytes(stdout[i*16 : (i+1)*16])
+	}
+	p.lastMetrics = metrics
+	return nil
+}
+
+func (p *pqBridgeOT) OTMetrics() otHelperMetrics {
+	return p.lastMetrics
+}
+
+func (p *pqBridgeOT) helperArgs(role string) []string {
+	args := []string{
+		role,
+		"--cert", p.cfg.otCertPath,
+		"--key", p.cfg.otKeyPath,
+		"--peer-cert", p.cfg.otPeerCert,
+	}
+	if role == "sender" {
+		args = append(args, "--peer", p.cfg.otPeerAddr)
+	} else {
+		args = append(args, "--bind", p.cfg.otBindAddr)
+	}
+	return append([]string{p.cfg.otHelperPath}, args...)
+}
+
+func runOTHelper(argv []string, input []byte) (otHelperMetrics, []byte, []byte, error) {
+	var zero otHelperMetrics
+	ctx, cancel := context.WithTimeout(context.Background(), otHelperTimeout)
+	defer cancel()
+
+	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
+	cmd.Stdin = bytes.NewReader(input)
+
+	var stdout bytes.Buffer
+	var stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		return zero, nil, stderr.Bytes(),
+			fmt.Errorf("%w: stderr=%s", err, strings.TrimSpace(stderr.String()))
+	}
+	metrics, err := parseOTHelperMetrics(stderr.Bytes())
+	if err != nil {
+		return zero, stdout.Bytes(), stderr.Bytes(), err
+	}
+	return metrics, stdout.Bytes(), stderr.Bytes(), nil
+}
+
+func parseOTHelperMetrics(stderr []byte) (otHelperMetrics, error) {
+	var out otHelperMetrics
+	for _, line := range strings.Split(strings.TrimSpace(string(stderr)), "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		key, value, ok := strings.Cut(line, "=")
+		if !ok {
+			return out, fmt.Errorf("invalid ot helper metric line %q", line)
+		}
+		switch key {
+		case "backend":
+			out.backend = value
+		case "base_ot":
+			out.baseOT = value
+		case "extension":
+			out.extension = value
+		case "connect_ms":
+			if _, err := fmt.Sscanf(value, "%d", &out.connectMS); err != nil {
+				return out, fmt.Errorf("parse connect_ms: %w", err)
+			}
+		case "base_ot_ms":
+			if _, err := fmt.Sscanf(value, "%d", &out.baseOTMS); err != nil {
+				return out, fmt.Errorf("parse base_ot_ms: %w", err)
+			}
+		case "transfer_ms":
+			if _, err := fmt.Sscanf(value, "%d", &out.transferMS); err != nil {
+				return out, fmt.Errorf("parse transfer_ms: %w", err)
+			}
+		case "total_ms":
+			if _, err := fmt.Sscanf(value, "%d", &out.totalMS); err != nil {
+				return out, fmt.Errorf("parse total_ms: %w", err)
+			}
+		case "sent_bytes":
+			if _, err := fmt.Sscanf(value, "%d", &out.sentBytes); err != nil {
+				return out, fmt.Errorf("parse sent_bytes: %w", err)
+			}
+		case "received_bytes":
+			if _, err := fmt.Sscanf(value, "%d", &out.recvdBytes); err != nil {
+				return out, fmt.Errorf("parse received_bytes: %w", err)
+			}
+		default:
+			return out, fmt.Errorf("unknown ot helper metric %q", key)
+		}
+	}
+	return out, nil
 }
 
 func decodeHexFixed(label, raw string, size int) ([]byte, error) {

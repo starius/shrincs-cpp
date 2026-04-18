@@ -1715,15 +1715,16 @@ Status:
 
 - complete;
 - the standalone spike plan has been folded into TODO;
-- the result is useful enough to keep as a latency reference, but not strong
-  enough to adopt as the repo's next real backend.
+- the PQ-friendly OT splice is now complete for this bounded spike;
+- the remaining open work is malicious garbling, not OT replacement.
 
 What landed:
 
 - add `tools/prf_msg_low_round_spike`, a bounded two-machine reference tool
   for the fixed stateful `prf_msg` kernel only;
 - keep the semantics exact for the current stateful `r` derivation shape:
-  - compute `SHA256((share0 xor share1) || pk_seed || pk_seed || msg || 0)`
+  - compute
+    `SHA256((share0 xor share1) || pk_seed || pk_seed || msg || 0x00000000)`
     over the existing two-block layout;
 - keep pinned-cert mutual TLS for transport;
 - add a short bounded dial-retry loop so both one-shot sides can be launched
@@ -1732,6 +1733,14 @@ What landed:
   the initial hello exchange, so mismatched binaries fail closed early;
 - print the spike's actual security properties explicitly instead of implying
   the low-round reference is target-ready;
+- add a tiny local OT seam to the spike so the garbling layer no longer
+  directly instantiates the classical CO path;
+- add `tools/pq_ot_bridge`, a pinned-TLS libOTe helper that uses
+  `MR_KYBER + KOS` for chosen-message label transfer;
+- keep the classical path as a reference baseline while allowing the spike to
+  switch to the libOTe bridge with `--ot-backend pq-bridge`;
+- record helper-side OT timing and byte counts separately from the garbled
+  circuit metrics;
 - keep the tool isolated from the main signer path, because this is still a
   spike and not the adopted backend.
 
@@ -1778,11 +1787,65 @@ Recorded real-link result:
     - `authenticated_garbled_gc=false`
     - `security_target_pq_malicious_abort=false`
 
+Recorded PQ-friendly OT rerun:
+
+- the isolated libOTe bridge self-test completed over the real pinned-TLS
+  link and returned the exact chosen 16-byte labels on both sides;
+- the same fixed test vector still produced
+  `r=cd63d66c5804e69d5bad5127d763a1f42313159993a574fabc48293aa437c5d8`,
+  and that matched the direct `84`-byte kernel preimage hash exactly;
+- measured clean parallel rerun with
+  `backend_id=low-round-ref-gc/libote-kos-malicious/mr_kyber-base-ot`:
+  - signer 0:
+    - `compile_ms=538`
+    - `connect_ms=534`
+    - `protocol_ms=711`
+    - `total_ms=1796`
+    - `sent_bytes=5555920`
+    - `received_bytes=4104`
+    - `total_bytes=6324056`
+    - `flushes=86`
+    - `ot_connect_ms=61`
+    - `ot_base_ot_ms=264`
+    - `ot_transfer_ms=51`
+    - `ot_total_ms=377`
+    - `ot_sent_bytes=331840`
+    - `ot_received_bytes=432192`
+    - `gates=464581`
+    - `wires=465221`
+    - `pq_friendly_ot=true`
+    - `malicious_ot=true`
+    - `authenticated_garbled_gc=false`
+    - `security_target_pq_malicious_abort=false`
+  - signer 1:
+    - `compile_ms=663`
+    - `connect_ms=275`
+    - `protocol_ms=737`
+    - `total_ms=1687`
+    - `sent_bytes=4104`
+    - `received_bytes=5555920`
+    - `total_bytes=6324056`
+    - `flushes=2`
+    - `ot_connect_ms=85`
+    - `ot_base_ot_ms=135`
+    - `ot_transfer_ms=179`
+    - `ot_total_ms=400`
+    - `ot_sent_bytes=432192`
+    - `ot_received_bytes=331840`
+    - `gates=464581`
+    - `wires=465221`
+    - `pq_friendly_ot=true`
+    - `malicious_ot=true`
+    - `authenticated_garbled_gc=false`
+    - `security_target_pq_malicious_abort=false`
+
 Why this matters:
 
 - compared with the current distributed GMW one-shot `prf_msg` path at about
   `284.5 s`, the low-round spike lands at about `1.26 s` end to end on the
   same class of link;
+- after the OT splice, the same low-round `prf_msg` kernel still lands at
+  about `1.7 .. 1.8 s` end to end while now using a PQ-friendly OT path;
 - that is enough evidence that the real blocker is the current backend shape,
   not the operator flow or the transport.
 
@@ -1790,7 +1853,6 @@ Why this is not yet the adopted backend:
 
 - this concrete spike uses `github.com/markkurossi/mpc` as a reference
   low-round garbled-circuit engine;
-- its concrete OT path is not yet aligned with the repo's PQ target;
 - the malicious-security story is not yet strong enough to treat it as the
   production direction without more backend work.
 
@@ -1806,32 +1868,12 @@ Decision:
 
 - keep this spike as measured evidence for the desired latency shape;
 - do not wire it into the main signer path;
-- continue backend work only if the next candidate preserves:
-  - split-key execution;
-  - malicious security with abort;
-  - a PQ-friendly OT / correlation story;
-  - the same low-round online shape demonstrated here.
-- finish the one-shot distributed setup flow so both sides:
-  - sample local shares only on their own machines;
-  - commit and open consistently;
-  - print the same verifier-compatible public key;
-  - persist only split public/private state;
-- run the manual end-to-end validation:
-  - two-machine setup;
-  - two-machine sign;
-  - normal verifier accepts the resulting signature under the printed public
-    key;
-- add the remaining adversarial/operator-facing coverage:
-  - wrong pinned cert;
-  - mismatched operation kind;
-  - mismatched message;
-  - mismatched `q`;
-  - local `q <= watermark_q` rejection;
-  - crash or abort after reservation burns `q`;
-  - concurrent local invocations are blocked by the lock;
-- publish the first real one-shot timing numbers for:
-  - `SHRINCS_L stateful_only`;
-  - `SHRINCS_B stateful_only` with `Q_cap = 16`.
+- treat the PQ-friendly OT splice as the completed intermediate milestone;
+- make the next backend step explicit:
+  - keep split-key execution;
+  - keep the same low-round online shape;
+  - replace the reference garbling engine with authenticated garbling or
+    another real malicious-with-abort equivalent.
 
 Backend directions worth considering:
 

@@ -2423,6 +2423,23 @@ So the concrete recommendation is:
   - a backend swap to a malicious low-round garbling approach while preserving
     PQ-secure OT / base-OT assumptions.
 
+One concrete result now backs that recommendation:
+
+- the bounded low-round `prf_msg` spike kept the same `~1.7 .. 1.8 s`
+  end-to-end runtime on the real x86-to-x86 link even after replacing the
+  classical OT path with a pinned-TLS libOTe `MR_KYBER + KOS` bridge;
+- the bridge was verified separately with a chosen-message self-test before it
+  was trusted in the spike;
+- so the "low rounds plus PQ-friendly OT" combination is no longer speculative
+  in this repo.
+
+What remains open is narrower now:
+
+- the missing piece is not PQ OT any more;
+- the missing piece is a real malicious-with-abort low-round garbling backend,
+  because the current reference garbling engine still lacks authenticated
+  garbling or an equivalent malicious compiler.
+
 ## Phase 9: Only Then Decide About Full Stateless Thresholding
 
 After phase-1 success or failure, revisit:
