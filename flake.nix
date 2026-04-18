@@ -36,6 +36,7 @@
               findutils
               gawk
               git
+              go
               gnumake
               gnused
               gtest

@@ -1708,6 +1708,87 @@ What remains once the backend issue is solved:
   - bind the same transcript;
   - print the same verifier-compatible signature;
   - advance or burn the same watermark state;
+
+### 64. Run a low-round `prf_msg` reference spike
+
+Status:
+
+- complete;
+- the standalone spike plan has been folded into TODO;
+- the result is useful enough to keep as a latency reference, but not strong
+  enough to adopt as the repo's next real backend.
+
+What landed:
+
+- add `tools/prf_msg_low_round_spike`, a bounded two-machine reference tool
+  for the fixed stateful `prf_msg` kernel only;
+- keep the semantics exact for the current stateful `r` derivation shape:
+  - compute `SHA256((share0 xor share1) || pk_seed || pk_seed || msg || 0)`
+    over the existing two-block layout;
+- keep pinned-cert mutual TLS for transport;
+- add a short bounded dial-retry loop so both one-shot sides can be launched
+  in parallel without a manual sleep between them;
+- keep the tool isolated from the main signer path, because this is still a
+  spike and not the adopted backend.
+
+Recorded real-link result:
+
+- fixed test vector:
+  - `key_id=1111111111111111111111111111111111111111111111111111111111111111`
+  - `pk_seed=22222222222222222222222222222222`
+  - `msg=3333333333333333333333333333333333333333333333333333333333333333`
+  - `share0=44444444444444444444444444444444`
+  - `share1=55555555555555555555555555555555`
+  - reference `r=cd63d66c5804e69d5bad5127d763a1f42313159993a574fabc48293aa437c5d8`
+- both remote x86 signers printed the same `r`, and it matched the direct
+  reference hash exactly;
+- measured clean parallel rerun:
+  - signer 0:
+    - `compile_ms=517`
+    - `connect_ms=311`
+    - `protocol_ms=425`
+    - `total_ms=1260`
+    - `sent_bytes=5569257`
+    - `received_bytes=15512`
+    - `flushes=89`
+    - `gates=464581`
+    - `wires=465221`
+  - signer 1:
+    - `compile_ms=726`
+    - `connect_ms=81`
+    - `protocol_ms=450`
+    - `total_ms=1266`
+    - `sent_bytes=15512`
+    - `received_bytes=5569257`
+    - `flushes=8`
+    - `gates=464581`
+    - `wires=465221`
+
+Why this matters:
+
+- compared with the current distributed GMW one-shot `prf_msg` path at about
+  `284.5 s`, the low-round spike lands at about `1.26 s` end to end on the
+  same class of link;
+- that is enough evidence that the real blocker is the current backend shape,
+  not the operator flow or the transport.
+
+Why this is not yet the adopted backend:
+
+- this concrete spike uses `github.com/markkurossi/mpc` as a reference
+  low-round garbled-circuit engine;
+- its concrete OT path is not yet aligned with the repo's PQ target;
+- the malicious-security story is not yet strong enough to treat it as the
+  production direction without more backend work.
+
+Decision:
+
+- keep this spike as measured evidence for the desired latency shape;
+- do not wire it into the main signer path;
+- continue backend work only if the next candidate preserves:
+  - split-key execution;
+  - malicious security with abort;
+  - a PQ-friendly OT / correlation story;
+  - the same low-round online shape demonstrated here.
 - finish the one-shot distributed setup flow so both sides:
   - sample local shares only on their own machines;
   - commit and open consistently;
