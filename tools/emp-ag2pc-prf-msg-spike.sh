@@ -44,7 +44,7 @@ trap 'rm -rf "${TMP_DIR}"' EXIT
 
 (
   cd "${ROOT_DIR}/tools/prf_msg_low_round_spike"
-  go run . --emit-bristol "${TMP_DIR}/prf_msg.bristol"
+  go run . --emit-emp-bristol "${TMP_DIR}/prf_msg.bristol"
 )
 
 exec "${BUILD_DIR}/emp_ag2pc_prf_msg_spike" \
