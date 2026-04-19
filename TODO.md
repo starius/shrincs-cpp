@@ -2131,6 +2131,61 @@ Current caveat:
   fully clean one-shot `q=16` setup story still depends on fixing or replacing
   the fast EMP `public_sl` setup path.
 
+### 68. Deterministic commit-reveal `public_sl` for `stateful_only`
+
+Status:
+
+- the old MPC-backed `public_sl` setup step is now replaced by a deterministic
+  commit-reveal derivation over dedicated tagged local `sl` shares;
+- each signer derives:
+  - `sl_share_i = H(tag_sl_share || pk_seed || wots_start_share_seed_i)`
+  - commits to `sl_share_i`
+  - reveals `sl_share_i` after both commitments are fixed
+  - and both sides derive
+    `sl = H(tag_sl_final || pk_seed || (sl_share_0 xor sl_share_1))`
+    before the existing `sl[0] ^= 0x01` tweak;
+- this keeps `stateful_only` public keys deterministic without adding persisted
+  key material and without revealing the raw long-term
+  `wots_start_share_seed_i`;
+- the design note is saved in
+  [stateful-only-public-sl-design.md](./stateful-only-public-sl-design.md).
+
+Validated outcome:
+
+- direct one-shot `SHRINCS_L stateful_only max_stateful_q=1` setup now succeeds
+  without any local repair step;
+- direct sign at `q=1` against that fresh setup also succeeds;
+- both signers print the same signature;
+- the built-in normal `SHRINCS::shrincs_verify(...)` check accepts the
+  signature before either signer prints it.
+
+Latest remote repair-free figures:
+
+- setup, signer 0:
+  - `setup_total_ms=132892`
+  - `stateful_wots_ms=130762`
+  - `public_sl_ms=86`
+  - `public_sl_backend=CommitRevealTaggedDeterministic`
+- setup, signer 1:
+  - `setup_total_ms=131889`
+  - `stateful_wots_ms=131670`
+  - `public_sl_ms=86`
+  - `public_sl_backend=CommitRevealTaggedDeterministic`
+- sign at `q=1`, both signers:
+  - `sign_total_ms=9355`
+- sign at `q=1`, `prf_msg`:
+  - signer 0: `prf_msg_total_ms=1034`
+  - signer 1: `prf_msg_total_ms=1083`
+
+Consequence:
+
+- the old `public_sl` caveat is superseded for the directly revalidated
+  `q=1` path;
+- the previous `EMPAg2pc_TLSPinned` `public_sl` path is no longer the active
+  design direction;
+- a fresh direct `q=16` rerun is still pending, but the new `public_sl`
+  derivation itself is independent of `q`.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks

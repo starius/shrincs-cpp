@@ -1895,46 +1895,6 @@ namespace
         return job;
     }
 
-    LocalSha256TwoBlockJob make_full_stateful_only_sl_job(
-        const std::array<unsigned char, N>& wots_start_share_seed,
-        const std::array<unsigned char, N>& pk_seed)
-    {
-        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
-        constexpr std::size_t kLabelLen = sizeof(kLabel) - 1;
-        constexpr std::size_t kMessageLen = kLabelLen + N + N;
-
-        LocalSha256TwoBlockJob job{};
-        std::size_t offset = 0;
-        for (std::size_t i = 0; i < kLabelLen; ++i, ++offset)
-        {
-            set_job_message_byte(
-                job,
-                offset,
-                static_cast<unsigned char>(kLabel[i]));
-        }
-        for (std::size_t i = 0; i < N; ++i, ++offset)
-        {
-            set_job_message_byte(job, offset, pk_seed[i]);
-        }
-        for (std::size_t i = 0; i < N; ++i, ++offset)
-        {
-            set_job_message_byte(job, offset, wots_start_share_seed[i]);
-        }
-
-        set_job_message_byte(job, kMessageLen, 0x80);
-        const std::uint64_t bit_len =
-            static_cast<std::uint64_t>(kMessageLen) * 8u;
-        for (std::size_t i = 0; i < 8; ++i)
-        {
-            set_job_message_byte(
-                job,
-                120 + i,
-                static_cast<unsigned char>(
-                    (bit_len >> (56 - 8 * i)) & 0xffu));
-        }
-        return job;
-    }
-
     std::vector<unsigned char> flatten_two_block_job_bits(
         const LocalSha256TwoBlockJob& job)
     {
@@ -2972,63 +2932,6 @@ namespace
         }
         std::memcpy(job.block1.data() + 32, local_secret, N);
         return job;
-    }
-
-    LocalSha256TwoBlockJob make_local_stateful_only_sl_job(
-        uint32_t party_index,
-        const std::array<unsigned char, N>& wots_start_share_seed,
-        const std::array<unsigned char, N>& pk_seed)
-    {
-        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
-        constexpr std::size_t kLabelLen = sizeof(kLabel) - 1;
-        constexpr std::size_t kMessageLen = kLabelLen + N + N;
-
-        LocalSha256TwoBlockJob job{};
-        if (party_index == 0)
-        {
-            std::size_t offset = 0;
-            for (std::size_t i = 0; i < kLabelLen; ++i, ++offset)
-            {
-                set_job_message_byte(
-                    job,
-                    offset,
-                    static_cast<unsigned char>(kLabel[i]));
-            }
-            for (std::size_t i = 0; i < N; ++i, ++offset)
-            {
-                set_job_message_byte(job, offset, pk_seed[i]);
-            }
-
-            set_job_message_byte(job, kMessageLen, 0x80);
-            const std::uint64_t bit_len =
-                static_cast<std::uint64_t>(kMessageLen) * 8u;
-            for (std::size_t i = 0; i < 8; ++i)
-            {
-                set_job_message_byte(
-                    job,
-                    120 + i,
-                    static_cast<unsigned char>(
-                        (bit_len >> (56 - 8 * i)) & 0xffu));
-            }
-        }
-
-        const std::size_t secret_offset = kLabelLen + N;
-        for (std::size_t i = 0; i < N; ++i)
-        {
-            set_job_message_byte(
-                job,
-                secret_offset + i,
-                wots_start_share_seed[i]);
-        }
-
-        return job;
-    }
-
-    std::size_t stateful_only_sl_secret_offset_bytes()
-    {
-        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
-        constexpr std::size_t kLabelLen = sizeof(kLabel) - 1;
-        return kLabelLen + N;
     }
 
     std::size_t configured_setup_hash_batch_jobs()
@@ -4097,65 +4000,44 @@ namespace
         }
 
         const auto sl_start = std::chrono::steady_clock::now();
-        DistributedSha256Metrics sl_metrics{};
-        std::array<unsigned char, N> sl{};
-#ifdef SHRINCS_HAVE_EMP_AG2PC
-        EmpShaMetrics sl_emp_metrics{};
-#endif
-        bool public_sl_used_emp = false;
-        if (args.backend == ShaBackend::GMW)
+        const auto local_sl_share = MPC::derive_stateful_only_sl_share(
+            local_secret_shares.wots_start_share_seed.data(),
+            combined_pk_seed.data());
+        const auto local_sl_commitment = MPC::commit_stateful_only_sl_share(
+            local_sl_share.data());
+        const auto remote_sl_commitment_raw = exchange_bytes(
+            session.socket,
+            args.party_index,
+            std::vector<unsigned char>(
+                local_sl_commitment.begin(),
+                local_sl_commitment.end()));
+        if (remote_sl_commitment_raw.size() != local_sl_commitment.size())
         {
-            SessionTripleCache triple_cache(args.party_index, session.socket);
-            const auto sl_outputs = distributed_sha256_two_block_batch(
-                triple_cache,
-                {make_local_stateful_only_sl_job(
-                    args.party_index,
-                    local_secret_shares.wots_start_share_seed,
-                    combined_pk_seed)},
-                &sl_metrics);
-            if (sl_outputs.size() != 1)
-            {
-                throw std::runtime_error("unexpected distributed sl output size");
-            }
-            std::vector<unsigned char> local_sl_share(N);
-            std::memcpy(local_sl_share.data(), sl_outputs[0].data(), N);
-            const auto remote_sl_share = exchange_bytes(
-                session.socket,
-                args.party_index,
-                local_sl_share);
-            if (remote_sl_share.size() != N)
-            {
-                throw std::runtime_error("peer returned malformed sl share");
-            }
-            for (std::size_t i = 0; i < sl.size(); ++i)
-            {
-                sl[i] = local_sl_share[i] ^ remote_sl_share[i];
-            }
+            throw std::runtime_error("peer returned malformed sl commitment");
         }
-        else
+        std::array<unsigned char, MPC::TRANSCRIPT_HASH_LEN> remote_sl_commitment{};
+        std::memcpy(
+            remote_sl_commitment.data(),
+            remote_sl_commitment_raw.data(),
+            remote_sl_commitment_raw.size());
+        const auto remote_sl_share_raw = exchange_bytes(
+            session.socket,
+            args.party_index,
+            std::vector<unsigned char>(local_sl_share.begin(), local_sl_share.end()));
+        if (remote_sl_share_raw.size() != local_sl_share.size())
         {
-#ifdef SHRINCS_HAVE_EMP_AG2PC
-            const auto sl_outputs = emp_public_sha256_two_block_batch(
-                args.party_index,
-                session.socket,
-                args.peer_addr,
-                {make_full_stateful_only_sl_job(
-                    local_secret_shares.wots_start_share_seed,
-                    combined_pk_seed)},
-                stateful_only_sl_secret_offset_bytes(),
-                N,
-                &sl_emp_metrics);
-            if (sl_outputs.size() != 1 || sl_outputs[0].size() != N)
-            {
-                throw std::runtime_error("unexpected EMP sl output size");
-            }
-            std::copy(sl_outputs[0].begin(), sl_outputs[0].end(), sl.begin());
-            public_sl_used_emp = true;
-#else
-            throw std::runtime_error("EMP-ag2pc backend is not available in this build");
-#endif
+            throw std::runtime_error("peer returned malformed sl share");
         }
-        sl[0] ^= 0x01;
+        const auto recomputed_remote_commitment =
+            MPC::commit_stateful_only_sl_share(remote_sl_share_raw.data());
+        if (recomputed_remote_commitment != remote_sl_commitment)
+        {
+            throw std::runtime_error("peer sl share commitment mismatch");
+        }
+        const auto sl = MPC::derive_stateful_only_sl_from_derived_shares(
+            local_sl_share.data(),
+            remote_sl_share_raw.data(),
+            combined_pk_seed.data());
         const auto sl_ms =
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - sl_start).count();
@@ -4293,39 +4175,7 @@ namespace
         }
 #endif
         std::cout << "public_sl_ms=" << sl_ms << "\n";
-        std::cout << "public_sl_backend="
-                  << (public_sl_used_emp ? "EMPAg2pc_TLSPinned"
-                                         : "DistributedGMW_TLSPinned")
-                  << "\n";
-        if (!public_sl_used_emp)
-        {
-            std::cout << "public_sl_base_ot_ms=" << sl_metrics.base_ot_ms << "\n";
-            std::cout << "public_sl_triple_ot_expand_ms="
-                      << sl_metrics.triple_ot_expand_ms << "\n";
-            std::cout << "public_sl_circuit_eval_ms="
-                      << sl_metrics.circuit_eval_ms << "\n";
-            std::cout << "public_sl_total_network_bytes="
-                      << sl_metrics.total_network_bytes << "\n";
-        }
-#ifdef SHRINCS_HAVE_EMP_AG2PC
-        else
-        {
-            std::cout << "public_sl_function_independent_ms="
-                      << sl_emp_metrics.function_independent_ms << "\n";
-            std::cout << "public_sl_function_dependent_ms="
-                      << sl_emp_metrics.function_dependent_ms << "\n";
-            std::cout << "public_sl_online_ms="
-                      << sl_emp_metrics.online_ms << "\n";
-            std::cout << "public_sl_sent_bytes="
-                      << sl_emp_metrics.sent_bytes << "\n";
-            std::cout << "public_sl_received_bytes="
-                      << sl_emp_metrics.received_bytes << "\n";
-            std::cout << "public_sl_circuit_gates="
-                      << sl_emp_metrics.circuit_gates << "\n";
-            std::cout << "public_sl_circuit_wires="
-                      << sl_emp_metrics.circuit_wires << "\n";
-        }
-#endif
+        std::cout << "public_sl_backend=CommitRevealTaggedDeterministic\n";
         std::cout << "setup_total_ms=" << total_ms << "\n";
         return 0;
     }

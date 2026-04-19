@@ -96,6 +96,15 @@ namespace MPC
         const unsigned char* lhs_wots_start_share_seed,
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed);
+    std::array<unsigned char, N> derive_stateful_only_sl_share(
+        const unsigned char* local_wots_start_share_seed,
+        const unsigned char* pk_seed);
+    std::array<unsigned char, TRANSCRIPT_HASH_LEN>
+    commit_stateful_only_sl_share(const unsigned char* sl_share);
+    std::array<unsigned char, N> derive_stateful_only_sl_from_derived_shares(
+        const unsigned char* lhs_sl_share,
+        const unsigned char* rhs_sl_share,
+        const unsigned char* pk_seed);
     std::array<unsigned char, N> derive_stateful_only_sl_from_share_seeds(
         const unsigned char* lhs_wots_start_share_seed,
         const unsigned char* rhs_wots_start_share_seed,

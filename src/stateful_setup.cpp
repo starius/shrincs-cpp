@@ -866,13 +866,66 @@ namespace MPC
         const unsigned char* rhs_wots_start_share_seed,
         const unsigned char* pk_seed)
     {
-        constexpr char kLabel[] = "shrincs-stateful-only-sl/v1";
+        const auto lhs_sl_share = derive_stateful_only_sl_share(
+            lhs_wots_start_share_seed,
+            pk_seed);
+        const auto rhs_sl_share = derive_stateful_only_sl_share(
+            rhs_wots_start_share_seed,
+            pk_seed);
+        return derive_stateful_only_sl_from_derived_shares(
+            lhs_sl_share.data(),
+            rhs_sl_share.data(),
+            pk_seed);
+    }
+
+    std::array<unsigned char, N> derive_stateful_only_sl_share(
+        const unsigned char* local_wots_start_share_seed,
+        const unsigned char* pk_seed)
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl-share/v1";
+
+        std::array<unsigned char, N> out{};
+        SHA256_CTX ctx;
+        SHA256_Init(&ctx);
+        ctx = HASH::sha256_add_to_ctx(
+            ctx,
+            reinterpret_cast<const unsigned char*>(kLabel),
+            sizeof(kLabel) - 1);
+        ctx = HASH::sha256_add_to_ctx(ctx, pk_seed, N);
+        ctx = HASH::sha256_add_to_ctx(ctx, local_wots_start_share_seed, N);
+        HASH::sha256_finalize(ctx, out.data());
+        return out;
+    }
+
+    std::array<unsigned char, TRANSCRIPT_HASH_LEN>
+    commit_stateful_only_sl_share(const unsigned char* sl_share)
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl-commit/v1";
+
+        std::array<unsigned char, TRANSCRIPT_HASH_LEN> out{};
+        SHA256_CTX ctx;
+        SHA256_Init(&ctx);
+        ctx = HASH::sha256_add_to_ctx(
+            ctx,
+            reinterpret_cast<const unsigned char*>(kLabel),
+            sizeof(kLabel) - 1);
+        ctx = HASH::sha256_add_to_ctx(ctx, sl_share, N);
+        HASH::sha256_finalize(ctx, out.data());
+        return out;
+    }
+
+    std::array<unsigned char, N> derive_stateful_only_sl_from_derived_shares(
+        const unsigned char* lhs_sl_share,
+        const unsigned char* rhs_sl_share,
+        const unsigned char* pk_seed)
+    {
+        constexpr char kLabel[] = "shrincs-stateful-only-sl/v2";
 
         std::array<unsigned char, N> sl_material{};
         std::array<unsigned char, N> sl{};
         xor_bytes(
-            lhs_wots_start_share_seed,
-            rhs_wots_start_share_seed,
+            lhs_sl_share,
+            rhs_sl_share,
             sl_material.size(),
             sl_material.data());
 
@@ -889,7 +942,6 @@ namespace MPC
             sl_material.size());
         HASH::sha256_finalize(ctx, sl.data());
         sl[0] ^= 0x01;
-
         return sl;
     }
 
