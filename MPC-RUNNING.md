@@ -108,6 +108,7 @@ These wrappers rebuild the needed binary in `Release` and then run it:
 
 - `./tools/prf-gmw-smoke.sh`
 - `./tools/stateful-leaf-gmw-smoke.sh`
+- `./tools/mpc-stateful-oneshot.sh`
 - `./tools/mpc-simulator-libote.sh`
 - `./tools/mpc-simulator-libote-network.sh`
 - `./tools/mpc-simulator-libote-smoke.sh`
@@ -127,6 +128,246 @@ Examples:
 
 SHRINCS_PARAMSET=B ./tools/prf-gmw-smoke.sh prf-smoke
 SHRINCS_PARAMSET=B ./tools/mpc-simulator-libote.sh inspect /tmp/mpc-sim-b
+```
+
+## One-Shot EMP Two-Signer Runtime
+
+`mpc_stateful_oneshot` is the bounded split-key two-signer tool for the
+current one-shot `stateful_only` experiments.
+
+Build it through the wrapper:
+
+```bash
+export SHRINCS_PARAMSET=B
+./tools/mpc-stateful-oneshot.sh --help
+```
+
+That rebuilds the matching binary and prints the CLI usage:
+
+```text
+mpc_stateful_oneshot setup --party-index <0|1> [--backend gmw|emp-ag2pc] \
+  --public-dir <dir> --private-dir <dir> --bind <host:port> --peer <host:port> \
+  --cert <path> --key <path> --peer-cert <path> --max-stateful-q <n>
+mpc_stateful_oneshot sign --party-index <0|1> [--backend gmw|emp-ag2pc] \
+  --public-dir <dir> --private-dir <dir> --bind <host:port> --peer <host:port> \
+  --cert <path> --key <path> --peer-cert <path> --message-hex <hex> --q <n>
+```
+
+Notes:
+
+- use `--backend emp-ag2pc` for the low-round malicious backend path;
+- the sign command expects a `32`-byte message, so `--message-hex` must be
+  `64` hex characters;
+- the current `emp-ag2pc` path is available on `x86_64` / `amd64` builds.
+
+Generate a pinned cert set once:
+
+```bash
+./tools/mpc-libote-tls-certs.sh /tmp/mpc-stateful-oneshot-certs
+```
+
+The measured bounded `SHRINCS_B` runs below were reproduced on one `x86_64`
+host over loopback TLS with the exact same command shape. To reproduce the
+same setup/sign flow locally, open two shells in the same repo.
+
+Common environment:
+
+```bash
+export SHRINCS_PARAMSET=B
+BIN="$PWD/.build/mpc_stateful_oneshot-b/mpc_stateful_oneshot"
+CERTDIR=/tmp/mpc-stateful-oneshot-certs
+MSG=00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff
+```
+
+### Reproduce `max_stateful_q=1`
+
+Shell 1 setup:
+
+```bash
+rm -rf /tmp/shrincs-b-q1-party0-public /tmp/shrincs-b-q1-party0-private
+mkdir -p /tmp/shrincs-b-q1-party0-public /tmp/shrincs-b-q1-party0-private
+
+"$BIN" setup \
+  --party-index 0 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q1-party0-public \
+  --private-dir /tmp/shrincs-b-q1-party0-private \
+  --bind 127.0.0.1:49200 \
+  --peer 127.0.0.1:49201 \
+  --cert "$CERTDIR/coordinator.crt" \
+  --key "$CERTDIR/coordinator.key" \
+  --peer-cert "$CERTDIR/worker.crt" \
+  --max-stateful-q 1
+```
+
+Shell 2 setup:
+
+```bash
+rm -rf /tmp/shrincs-b-q1-party1-public /tmp/shrincs-b-q1-party1-private
+mkdir -p /tmp/shrincs-b-q1-party1-public /tmp/shrincs-b-q1-party1-private
+
+"$BIN" setup \
+  --party-index 1 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q1-party1-public \
+  --private-dir /tmp/shrincs-b-q1-party1-private \
+  --bind 127.0.0.1:49201 \
+  --peer 127.0.0.1:49200 \
+  --cert "$CERTDIR/worker.crt" \
+  --key "$CERTDIR/worker.key" \
+  --peer-cert "$CERTDIR/coordinator.crt" \
+  --max-stateful-q 1
+```
+
+After both setup commands finish, run sign at `q=1`.
+
+Shell 1:
+
+```bash
+"$BIN" sign \
+  --party-index 0 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q1-party0-public \
+  --private-dir /tmp/shrincs-b-q1-party0-private \
+  --bind 127.0.0.1:49210 \
+  --peer 127.0.0.1:49211 \
+  --cert "$CERTDIR/coordinator.crt" \
+  --key "$CERTDIR/coordinator.key" \
+  --peer-cert "$CERTDIR/worker.crt" \
+  --message-hex "$MSG" \
+  --q 1
+```
+
+Shell 2:
+
+```bash
+"$BIN" sign \
+  --party-index 1 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q1-party1-public \
+  --private-dir /tmp/shrincs-b-q1-party1-private \
+  --bind 127.0.0.1:49211 \
+  --peer 127.0.0.1:49210 \
+  --cert "$CERTDIR/worker.crt" \
+  --key "$CERTDIR/worker.key" \
+  --peer-cert "$CERTDIR/coordinator.crt" \
+  --message-hex "$MSG" \
+  --q 1
+```
+
+### Reproduce `max_stateful_q=2`
+
+Repeat the same pattern with a fresh setup directory pair and
+`--max-stateful-q 2`.
+
+Shell 1 setup:
+
+```bash
+rm -rf /tmp/shrincs-b-q2-party0-public /tmp/shrincs-b-q2-party0-private
+mkdir -p /tmp/shrincs-b-q2-party0-public /tmp/shrincs-b-q2-party0-private
+
+"$BIN" setup \
+  --party-index 0 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party0-public \
+  --private-dir /tmp/shrincs-b-q2-party0-private \
+  --bind 127.0.0.1:49500 \
+  --peer 127.0.0.1:49501 \
+  --cert "$CERTDIR/coordinator.crt" \
+  --key "$CERTDIR/coordinator.key" \
+  --peer-cert "$CERTDIR/worker.crt" \
+  --max-stateful-q 2
+```
+
+Shell 2 setup:
+
+```bash
+rm -rf /tmp/shrincs-b-q2-party1-public /tmp/shrincs-b-q2-party1-private
+mkdir -p /tmp/shrincs-b-q2-party1-public /tmp/shrincs-b-q2-party1-private
+
+"$BIN" setup \
+  --party-index 1 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party1-public \
+  --private-dir /tmp/shrincs-b-q2-party1-private \
+  --bind 127.0.0.1:49501 \
+  --peer 127.0.0.1:49500 \
+  --cert "$CERTDIR/worker.crt" \
+  --key "$CERTDIR/worker.key" \
+  --peer-cert "$CERTDIR/coordinator.crt" \
+  --max-stateful-q 2
+```
+
+Then sign at `q=1`.
+
+Shell 1:
+
+```bash
+"$BIN" sign \
+  --party-index 0 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party0-public \
+  --private-dir /tmp/shrincs-b-q2-party0-private \
+  --bind 127.0.0.1:49510 \
+  --peer 127.0.0.1:49511 \
+  --cert "$CERTDIR/coordinator.crt" \
+  --key "$CERTDIR/coordinator.key" \
+  --peer-cert "$CERTDIR/worker.crt" \
+  --message-hex "$MSG" \
+  --q 1
+```
+
+Shell 2:
+
+```bash
+"$BIN" sign \
+  --party-index 1 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party1-public \
+  --private-dir /tmp/shrincs-b-q2-party1-private \
+  --bind 127.0.0.1:49511 \
+  --peer 127.0.0.1:49510 \
+  --cert "$CERTDIR/worker.crt" \
+  --key "$CERTDIR/worker.key" \
+  --peer-cert "$CERTDIR/coordinator.crt" \
+  --message-hex "$MSG" \
+  --q 1
+```
+
+Then sign at `q=2`.
+
+Shell 1:
+
+```bash
+"$BIN" sign \
+  --party-index 0 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party0-public \
+  --private-dir /tmp/shrincs-b-q2-party0-private \
+  --bind 127.0.0.1:49520 \
+  --peer 127.0.0.1:49521 \
+  --cert "$CERTDIR/coordinator.crt" \
+  --key "$CERTDIR/coordinator.key" \
+  --peer-cert "$CERTDIR/worker.crt" \
+  --message-hex "$MSG" \
+  --q 2
+```
+
+Shell 2:
+
+```bash
+"$BIN" sign \
+  --party-index 1 \
+  --backend emp-ag2pc \
+  --public-dir /tmp/shrincs-b-q2-party1-public \
+  --private-dir /tmp/shrincs-b-q2-party1-private \
+  --bind 127.0.0.1:49521 \
+  --peer 127.0.0.1:49520 \
+  --cert "$CERTDIR/worker.crt" \
+  --key "$CERTDIR/worker.key" \
+  --peer-cert "$CERTDIR/coordinator.crt" \
+  --message-hex "$MSG" \
+  --q 2
 ```
 
 ## Real-Network Stateful Runtime
@@ -193,6 +434,8 @@ The main MPC binaries are built under `.build/`:
 
 - `.build/mpc_simulator_libote-l/mpc_simulator_libote`
 - `.build/mpc_simulator_libote-b/mpc_simulator_libote`
+- `.build/mpc_stateful_oneshot-l/mpc_stateful_oneshot`
+- `.build/mpc_stateful_oneshot-b/mpc_stateful_oneshot`
 - `.build/mpc_stateful_leaf_gmw-l/mpc_stateful_leaf_gmw`
 - `.build/mpc_stateful_leaf_gmw-b/mpc_stateful_leaf_gmw`
 - `.build/mpc_prf_msg_gmw-l/mpc_prf_msg_gmw`
