@@ -2262,11 +2262,6 @@ namespace
             throw std::runtime_error(
                 "EMP-ag2pc one-shot setup currently supports max_stateful_q in [1, 16]");
         }
-        if (L != 64 || W != 4)
-        {
-            throw std::runtime_error(
-                "EMP-ag2pc one-shot setup currently supports only SHRINCS_L");
-        }
 
         std::vector<unsigned char> cache(
             static_cast<std::size_t>(HSF + 1) * L * W * N,

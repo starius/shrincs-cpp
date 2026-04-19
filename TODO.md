@@ -2186,6 +2186,93 @@ Consequence:
 - a fresh direct `q=16` rerun is still pending, but the new `public_sl`
   derivation itself is independent of `q`.
 
+### 69. Bounded `EMP-ag2pc` `SHRINCS_B stateful_only`
+
+Status:
+
+- the bounded one-shot `EMP-ag2pc` setup/sign path now runs for
+  `SHRINCS_B stateful_only` at `max_stateful_q=1`;
+- the same bounded setup path also starts cleanly for `max_stateful_q=2` and
+  `max_stateful_q=4`, with no immediate shape mismatch or verifier-format
+  change;
+- the standalone bounded `SHRINCS_B` sweep plan is now superseded by the
+  measured outcome below.
+
+Validated `q=1` outcome:
+
+- direct setup at `max_stateful_q=1` completed on both signers;
+- both signers then completed direct sign at `q=1`;
+- both signers printed the same signature;
+- the built-in normal `SHRINCS::shrincs_verify(...)` check accepted the
+  signature before output.
+
+Latest remote `q=1` figures:
+
+- setup, signer 0:
+  - `setup_total_ms=2921130`
+  - `stateful_wots_ms=2919327`
+  - `stateful_wots_job_count=4080`
+  - `stateful_wots_function_independent_ms=1500363`
+  - `stateful_wots_function_dependent_ms=638407`
+  - `stateful_wots_online_ms=624`
+  - `stateful_wots_sent_bytes=227507205855`
+  - `stateful_wots_received_bytes=162164883855`
+  - `stateful_wots_circuit_gates=7553106`
+  - `stateful_wots_circuit_wires=7573586`
+  - `public_sl_ms=87`
+  - `public_sl_backend=CommitRevealTaggedDeterministic`
+- setup, signer 1:
+  - `setup_total_ms=2920117`
+  - `stateful_wots_ms=2919666`
+  - `stateful_wots_job_count=4080`
+  - `stateful_wots_function_independent_ms=1509366`
+  - `stateful_wots_function_dependent_ms=618206`
+  - `stateful_wots_online_ms=77632`
+  - `stateful_wots_sent_bytes=162164883855`
+  - `stateful_wots_received_bytes=227507205855`
+  - `stateful_wots_circuit_gates=7553106`
+  - `stateful_wots_circuit_wires=7573586`
+  - `public_sl_ms=95`
+  - `public_sl_backend=CommitRevealTaggedDeterministic`
+- sign at `q=1`, both signers:
+  - `sign_total_ms=1463`
+- sign at `q=1`, `prf_msg`:
+  - signer 0:
+    - `prf_msg_total_ms=1052`
+    - `prf_msg_function_independent_ms=691`
+    - `prf_msg_function_dependent_ms=225`
+    - `prf_msg_online_ms=0`
+  - signer 1:
+    - `prf_msg_total_ms=1119`
+    - `prf_msg_function_independent_ms=670`
+    - `prf_msg_function_dependent_ms=203`
+    - `prf_msg_online_ms=64`
+
+Bounded widening smoke:
+
+- `max_stateful_q=2` setup launched cleanly and was still running after
+  `75 s`, having already completed `3` WOTS steps;
+- `max_stateful_q=4` setup launched cleanly and was still running after
+  `75 s`, having already completed `1` WOTS step;
+- the widened per-step EMP dimensions matched the expected `(q, chain)` batch
+  growth:
+  - `q=2`: `32768 8192 4096 6091840`
+  - `q=4`: `65536 16384 8192 12183680`
+
+Consequence:
+
+- `SHRINCS_B stateful_only q=1` is now a real working two-signer EMP path;
+- the same bounded path is generic enough to start `q=2` and `q=4` cleanly;
+- but the measured widening dynamics are already clearly impractical for a
+  full sweep in this turn.
+- for `SHRINCS_B`, `jobs_per_step = max_stateful_q * L`, so with `L=16`:
+  - `q=1` uses `16` jobs per step
+  - `q=2` uses `32`
+  - `q=4` uses `64`
+- with `SHRINCS_ONESHOT_HASH_BATCH_JOBS=64`, all three still fit inside one
+  EMP batch per WOTS step, so widening mainly makes each of the same `255`
+  steps more expensive rather than adding a new throughput regime.
+
 ## Engineering Idea Backlog
 
 ### A. Parallelize the setup bottlenecks
